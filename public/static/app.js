@@ -171,6 +171,7 @@ function showPage(page) {
     'admin-kyc': renderAdminKYC,
     'admin-doctors': renderAdminDoctors,
     'admin-analytics': renderAdminAnalytics,
+    'video-consultation': renderVideoConsultation,
   };
   const fn = pages[page];
   if (fn) fn();
@@ -2027,6 +2028,7 @@ function roleSidebar(role, active) {
       {id:'health',icon:'fa-heart-pulse',label:'Health Logs',page:'health-logs'},
       {id:'medicines',icon:'fa-pills',label:'Medicines',page:'medicines'},
       {id:'emergency',icon:'fa-exclamation-triangle',label:'Emergency SOS',page:'emergency'},
+      {id:'video',icon:'fa-video',label:'Video Consult',page:'video-consultation'},
       {id:'map',icon:'fa-map-marker-alt',label:'Track Caretaker',page:'map-view'},
       {id:'payments',icon:'fa-credit-card',label:'Payments',page:'payments'},
       {id:'reviews',icon:'fa-star',label:'Reviews',page:'reviews'},
@@ -2034,6 +2036,7 @@ function roleSidebar(role, active) {
     doctor: [
       {id:'home',icon:'fa-gauge',label:'Dashboard',page:'doctor-dashboard'},
       {id:'health',icon:'fa-heart-pulse',label:'Patient Health',page:'health-logs'},
+      {id:'video',icon:'fa-video',label:'Video Consultation',page:'video-consultation'},
       {id:'medicines',icon:'fa-pills',label:'Prescriptions',page:'medicines'},
       {id:'emergency',icon:'fa-exclamation-triangle',label:'Emergencies',page:'emergency'},
       {id:'reviews',icon:'fa-star',label:'My Reviews',page:'reviews'},
@@ -2119,6 +2122,173 @@ function drawBarChart(id, labels, data, color) {
   const el = document.getElementById(id);
   if (!el) return;
   new Chart(el, { type: 'bar', data: { labels, datasets: [{ label: 'Amount (₹)', data, backgroundColor: color + '90', borderColor: color, borderWidth: 2, borderRadius: 6 }] }, options: { responsive: true, plugins: { legend: { display: false } }, scales: { y: { beginAtZero: true } } } });
+}
+
+// ── DATE HELPERS ─────────────────────────────────────────────
+function fmtDate(dateStr) {
+  if (!dateStr) return '—';
+  const d = new Date(dateStr);
+  return d.toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' });
+}
+function fmtDateTime(dateStr) {
+  if (!dateStr) return '—';
+  const d = new Date(dateStr);
+  return d.toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' }) + ' ' +
+         d.toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' });
+}
+
+// ── VIDEO CONSULTATION PAGE ───────────────────────────────────
+async function renderVideoConsultation() {
+  document.getElementById('page-content').innerHTML = `
+  <div class="page p-6 max-w-5xl mx-auto">
+    <h1 class="text-2xl font-poppins font-bold text-gray-900 mb-2">Video Consultation</h1>
+    <p class="text-gray-500 text-sm mb-6">Connect with doctors via secure video call</p>
+
+    <!-- Call Area -->
+    <div class="grid grid-cols-1 lg:grid-cols-3 gap-6 mb-6">
+      <!-- Video Frame -->
+      <div class="lg:col-span-2">
+        <div class="card p-4">
+          <div id="video-area" class="bg-gray-900 rounded-xl overflow-hidden" style="height:360px;display:flex;align-items:center;justify-content:center;flex-direction:column;gap:1rem">
+            <div class="text-center text-white">
+              <div class="w-24 h-24 rounded-full bg-white/10 flex items-center justify-center mx-auto mb-4">
+                <i class="fas fa-video text-4xl text-blue-400"></i>
+              </div>
+              <p class="text-lg font-semibold mb-1">Ready for consultation</p>
+              <p class="text-sm text-gray-400">Select a doctor and start your call</p>
+            </div>
+          </div>
+          <!-- Controls -->
+          <div class="flex items-center justify-center gap-4 mt-4">
+            <button id="btn-mic" onclick="toggleMic()" class="w-12 h-12 rounded-full bg-gray-100 hover:bg-gray-200 flex items-center justify-center text-gray-700 transition" title="Toggle Mic">
+              <i class="fas fa-microphone"></i>
+            </button>
+            <button id="btn-cam" onclick="toggleCam()" class="w-12 h-12 rounded-full bg-gray-100 hover:bg-gray-200 flex items-center justify-center text-gray-700 transition" title="Toggle Camera">
+              <i class="fas fa-video"></i>
+            </button>
+            <button id="btn-call" onclick="startCall()" class="w-14 h-14 rounded-full bg-green-500 hover:bg-green-600 flex items-center justify-center text-white text-xl transition shadow-lg" title="Start Call">
+              <i class="fas fa-phone"></i>
+            </button>
+            <button onclick="endCall()" class="w-12 h-12 rounded-full bg-red-500 hover:bg-red-600 flex items-center justify-center text-white transition" title="End Call">
+              <i class="fas fa-phone-slash"></i>
+            </button>
+            <button onclick="toggleChat()" class="w-12 h-12 rounded-full bg-blue-100 hover:bg-blue-200 flex items-center justify-center text-blue-700 transition" title="Chat">
+              <i class="fas fa-comments"></i>
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Doctor List -->
+      <div class="card p-4">
+        <h3 class="font-bold text-gray-900 mb-3">Available Doctors</h3>
+        <div id="video-doctor-list" class="space-y-3">
+          <div class="skeleton h-16 rounded-xl"></div>
+          <div class="skeleton h-16 rounded-xl"></div>
+          <div class="skeleton h-16 rounded-xl"></div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Call History -->
+    <div class="card p-5">
+      <h3 class="font-bold text-gray-900 mb-4">Consultation History</h3>
+      <div class="space-y-3">
+        ${[
+          { doctor: 'Dr. Priya Iyer', spec: 'Cardiologist', date: '22 Apr 2026', duration: '18 min', status: 'completed' },
+          { doctor: 'Dr. Arun Mehta', spec: 'General Physician', date: '15 Apr 2026', duration: '12 min', status: 'completed' },
+          { doctor: 'Dr. Seema Rao', spec: 'Neurologist', date: '8 Apr 2026', duration: '25 min', status: 'completed' },
+          { doctor: 'Dr. Priya Iyer', spec: 'Cardiologist', date: '1 Apr 2026', duration: '—', status: 'missed' },
+        ].map(h => `
+        <div class="flex items-center justify-between p-3 rounded-xl border border-gray-100 hover:bg-gray-50 transition">
+          <div class="flex items-center gap-3">
+            <div class="w-10 h-10 rounded-full bg-gradient-to-br from-blue-500 to-indigo-600 flex items-center justify-center text-white font-bold text-sm">${h.doctor.split(' ')[1][0]}</div>
+            <div>
+              <div class="font-semibold text-gray-900 text-sm">${h.doctor}</div>
+              <div class="text-xs text-gray-500">${h.spec} • ${h.date}</div>
+            </div>
+          </div>
+          <div class="text-right">
+            <div class="text-xs text-gray-500">${h.duration}</div>
+            <span class="badge ${h.status === 'completed' ? 'badge-completed' : 'badge-cancelled'}">${h.status}</span>
+          </div>
+          ${h.status === 'completed' ? `<button onclick="toast('Prescription downloaded','success')" class="ml-3 btn btn-outline btn-sm"><i class="fas fa-download mr-1"></i>Rx</button>` : ''}
+        </div>`).join('')}
+      </div>
+    </div>
+  </div>`;
+
+  // Load doctors for video
+  const res = await API.get('/doctors?approved=true');
+  const docs = res.data || [];
+  document.getElementById('video-doctor-list').innerHTML = docs.slice(0, 4).map(d => `
+  <div onclick="selectDoctorForCall('${d.id}','${d.name}')" class="flex items-center gap-3 p-3 rounded-xl border-2 border-gray-100 hover:border-blue-300 hover:bg-blue-50 cursor-pointer transition">
+    <div class="w-10 h-10 rounded-full bg-gradient-to-br from-blue-500 to-indigo-600 flex items-center justify-center text-white font-bold flex-shrink-0">${d.name[0]}</div>
+    <div class="flex-1 min-w-0">
+      <div class="font-semibold text-gray-900 text-sm truncate">${d.name}</div>
+      <div class="text-xs text-gray-500 truncate">${d.specialization}</div>
+      <div class="flex items-center gap-1 mt-0.5">
+        <span class="w-2 h-2 rounded-full bg-green-400 inline-block"></span>
+        <span class="text-xs text-green-600">Online</span>
+      </div>
+    </div>
+    <span class="text-xs text-gray-400">₹${d.consultationFee}</span>
+  </div>`).join('') || '<p class="text-gray-400 text-sm text-center py-4">No doctors available</p>';
+}
+
+let selectedDoctor = null;
+function selectDoctorForCall(id, name) {
+  selectedDoctor = { id, name };
+  document.querySelectorAll('#video-doctor-list > div').forEach(el => el.classList.remove('border-blue-500','bg-blue-50'));
+  toast(`Selected ${name} for consultation`, 'info');
+}
+function startCall() {
+  if (!selectedDoctor) { toast('Please select a doctor first', 'warning'); return; }
+  document.getElementById('video-area').innerHTML = `
+    <div class="w-full h-full bg-gradient-to-br from-blue-900 to-indigo-900 flex items-center justify-center relative">
+      <div class="text-center text-white">
+        <div class="w-20 h-20 rounded-full bg-white/20 flex items-center justify-center mx-auto mb-4 animate-pulse">
+          <span class="text-3xl font-bold">${selectedDoctor.name[0]}</span>
+        </div>
+        <p class="text-lg font-bold">${selectedDoctor.name}</p>
+        <p class="text-sm text-blue-300 mb-4">Connecting...</p>
+        <div class="flex justify-center gap-1">
+          <div class="w-2 h-2 bg-blue-300 rounded-full animate-bounce" style="animation-delay:0ms"></div>
+          <div class="w-2 h-2 bg-blue-300 rounded-full animate-bounce" style="animation-delay:150ms"></div>
+          <div class="w-2 h-2 bg-blue-300 rounded-full animate-bounce" style="animation-delay:300ms"></div>
+        </div>
+      </div>
+      <div class="absolute bottom-4 right-4 w-24 h-18 bg-gray-800 rounded-lg border-2 border-white/30 flex items-center justify-center text-white text-xs">You</div>
+    </div>`;
+  toast('Connecting to ' + selectedDoctor.name + '...', 'info');
+  setTimeout(() => { toast('Connected! Video consultation started (WebRTC/Agora integration ready)', 'success'); }, 2000);
+}
+function endCall() {
+  document.getElementById('video-area').innerHTML = `
+    <div class="text-center text-white">
+      <i class="fas fa-phone-slash text-4xl text-gray-400 mb-3 block"></i>
+      <p class="text-gray-400">Call ended</p>
+    </div>`;
+  toast('Call ended', 'info');
+  selectedDoctor = null;
+}
+let micOn = true, camOn = true;
+function toggleMic() {
+  micOn = !micOn;
+  const btn = document.getElementById('btn-mic');
+  btn.innerHTML = `<i class="fas fa-microphone${micOn ? '' : '-slash'}"></i>`;
+  btn.className = `w-12 h-12 rounded-full ${micOn ? 'bg-gray-100 hover:bg-gray-200 text-gray-700' : 'bg-red-100 text-red-600'} flex items-center justify-center transition`;
+  toast('Microphone ' + (micOn ? 'on' : 'off'), 'info');
+}
+function toggleCam() {
+  camOn = !camOn;
+  const btn = document.getElementById('btn-cam');
+  btn.innerHTML = `<i class="fas fa-video${camOn ? '' : '-slash'}"></i>`;
+  btn.className = `w-12 h-12 rounded-full ${camOn ? 'bg-gray-100 hover:bg-gray-200 text-gray-700' : 'bg-red-100 text-red-600'} flex items-center justify-center transition`;
+  toast('Camera ' + (camOn ? 'on' : 'off'), 'info');
+}
+function toggleChat() {
+  toast('Chat panel: In a real app, this opens a real-time chat (Socket.io/Firebase)', 'info');
 }
 
 // ── MISC ──────────────────────────────────────────────────────

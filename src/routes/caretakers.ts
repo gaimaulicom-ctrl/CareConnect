@@ -67,7 +67,8 @@ caretakerRoutes.get('/nearby', (c) => {
 
 // GET /api/caretakers/:id
 caretakerRoutes.get('/:id', (c) => {
-  const ct = caretakers.find(c => c.id === c.req.param('id'))
+  const id = c.req.param('id')
+  const ct = caretakers.find(ct => ct.id === id)
   if (!ct) return c.json({ success: false, message: 'Caretaker not found' }, 404)
   const { password, otp, ...safe } = ct
   return c.json({ success: true, data: safe })
@@ -76,7 +77,8 @@ caretakerRoutes.get('/:id', (c) => {
 // PUT /api/caretakers/:id/availability
 caretakerRoutes.put('/:id/availability', async (c) => {
   const { isAvailable } = await c.req.json()
-  const ct = caretakers.find(c => c.id === c.req.param('id'))
+  const id = c.req.param('id')
+  const ct = caretakers.find(ct => ct.id === id)
   if (!ct) return c.json({ success: false, message: 'Caretaker not found' }, 404)
   ct.isAvailable = isAvailable
   return c.json({ success: true, message: `Availability updated to ${isAvailable}`, data: { isAvailable } })
