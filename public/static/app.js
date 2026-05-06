@@ -1,9 +1,13 @@
 // ============================================================
-//  CareConnect – Full Frontend Application
-//  Roles: super_admin | doctor | caretaker | family_member | patient
+//  CareConnect – Complete Frontend Application v2.0
+//  Features: JWT Auth, RBAC, Commission (10%), Gender categories,
+//  Booking types (hourly/daily/weekly/monthly), Payment bifurcation,
+//  Forgot/Reset password, Admin password reset, Package pricing,
+//  Mobile-responsive, Role dashboards, Health, Emergency, Maps
 // ============================================================
 
-// ── State ──────────────────────────────────────────────────
+const COMMISSION_RATE = 0.10;
+
 const State = {
   user: null,
   token: null,
@@ -12,7 +16,7 @@ const State = {
   map: null,
 };
 
-// ── API Helper ──────────────────────────────────────────────
+// ── API ─────────────────────────────────────────────────────
 const API = {
   base: '/api',
   headers() {
@@ -21,757 +25,1015 @@ const API = {
     return h;
   },
   async get(path) {
-    const r = await fetch(this.base + path, { headers: this.headers() });
-    return r.json();
+    try {
+      const r = await fetch(this.base + path, { headers: this.headers() });
+      return r.json();
+    } catch { return { success: false, message: 'Network error' }; }
   },
   async post(path, body) {
-    const r = await fetch(this.base + path, { method: 'POST', headers: this.headers(), body: JSON.stringify(body) });
-    return r.json();
+    try {
+      const r = await fetch(this.base + path, { method: 'POST', headers: this.headers(), body: JSON.stringify(body) });
+      return r.json();
+    } catch { return { success: false, message: 'Network error' }; }
   },
   async put(path, body) {
-    const r = await fetch(this.base + path, { method: 'PUT', headers: this.headers(), body: JSON.stringify(body) });
-    return r.json();
+    try {
+      const r = await fetch(this.base + path, { method: 'PUT', headers: this.headers(), body: JSON.stringify(body) });
+      return r.json();
+    } catch { return { success: false, message: 'Network error' }; }
   },
   async del(path) {
-    const r = await fetch(this.base + path, { method: 'DELETE', headers: this.headers() });
-    return r.json();
+    try {
+      const r = await fetch(this.base + path, { method: 'DELETE', headers: this.headers() });
+      return r.json();
+    } catch { return { success: false, message: 'Network error' }; }
   }
 };
 
-// ── Toast ───────────────────────────────────────────────────
+// ── Helpers ─────────────────────────────────────────────────
+function rupee(n) { return '₹' + (n || 0).toLocaleString('en-IN'); }
+function fmtDate(d) { return d ? new Date(d).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' }) : '—'; }
+function fmtTime(t) { return t || '—'; }
+function stars(n) { return '★'.repeat(Math.round(n || 0)) + '☆'.repeat(5 - Math.round(n || 0)); }
+function badge(status) {
+  const map = {
+    pending: 'bg-yellow-100 text-yellow-800',
+    accepted: 'bg-blue-100 text-blue-800',
+    ongoing: 'bg-green-100 text-green-800',
+    completed: 'bg-purple-100 text-purple-800',
+    cancelled: 'bg-red-100 text-red-800',
+    approved: 'bg-green-100 text-green-800',
+    rejected: 'bg-red-100 text-red-800',
+    active: 'bg-red-100 text-red-800',
+    resolved: 'bg-gray-100 text-gray-800',
+    acknowledged: 'bg-blue-100 text-blue-800'
+  };
+  return `<span class="px-2 py-0.5 rounded-full text-xs font-semibold ${map[status] || 'bg-gray-100 text-gray-600'}">${status}</span>`;
+}
+function genderBadge(g) {
+  return g === 'female'
+    ? `<span class="px-2 py-0.5 rounded-full text-xs font-semibold bg-pink-100 text-pink-700"><i class="fas fa-female mr-1"></i>Lady</span>`
+    : `<span class="px-2 py-0.5 rounded-full text-xs font-semibold bg-blue-100 text-blue-700"><i class="fas fa-male mr-1"></i>Gentleman</span>`;
+}
+function bookingCategoryLabel(cat) {
+  const labels = {
+    hourly: '⏱ Hourly',
+    short_term_daily: '📅 Short-term (Daily)',
+    long_term_weekly: '📆 Long-term (Weekly)',
+    long_term_monthly: '🗓 Long-term (Monthly)'
+  };
+  return labels[cat] || cat;
+}
+
+// ── Toast ────────────────────────────────────────────────────
 function toast(msg, type = 'info') {
-  let container = document.getElementById('toast-container');
-  if (!container) {
-    container = document.createElement('div');
-    container.id = 'toast-container';
-    container.className = 'toast-container';
-    document.body.appendChild(container);
+  let c = document.getElementById('toast-container');
+  if (!c) {
+    c = document.createElement('div');
+    c.id = 'toast-container';
+    c.style.cssText = 'position:fixed;top:1rem;right:1rem;z-index:9999;display:flex;flex-direction:column;gap:.5rem;max-width:320px';
+    document.body.appendChild(c);
   }
   const icons = { success: 'fa-check-circle', error: 'fa-times-circle', warning: 'fa-exclamation-triangle', info: 'fa-info-circle' };
-  const colors = { success: '#16a34a', error: '#dc2626', warning: '#f59e0b', info: '#2563eb' };
+  const colors = { success: '#16a34a', error: '#dc2626', warning: '#d97706', info: '#2563eb' };
   const t = document.createElement('div');
-  t.className = `toast toast-${type}`;
-  t.innerHTML = `<i class="fas ${icons[type] || icons.info}" style="color:${colors[type]};margin-top:2px"></i><div><div style="font-weight:600;font-size:.875rem">${msg}</div></div><button onclick="this.parentElement.remove()" style="background:none;border:none;cursor:pointer;margin-left:auto;color:#94a3b8;font-size:1.1rem">×</button>`;
-  container.appendChild(t);
-  setTimeout(() => t.remove(), 4000);
+  t.style.cssText = 'background:white;border-radius:.75rem;box-shadow:0 4px 20px rgba(0,0,0,.12);padding:.75rem 1rem;display:flex;align-items:flex-start;gap:.75rem;border-left:4px solid ' + colors[type];
+  t.innerHTML = `<i class="fas ${icons[type]||icons.info}" style="color:${colors[type]};margin-top:2px;flex-shrink:0"></i><div style="flex:1;font-size:.875rem;font-weight:500;color:#1e293b">${msg}</div><button onclick="this.parentElement.remove()" style="background:none;border:none;cursor:pointer;color:#94a3b8;font-size:1rem;flex-shrink:0">×</button>`;
+  c.appendChild(t);
+  setTimeout(() => t.remove && t.remove(), 4500);
 }
 
-// ── Auth ────────────────────────────────────────────────────
-async function login(e) {
-  e.preventDefault();
-  const email = document.getElementById('login-email').value;
-  const password = document.getElementById('login-password').value;
-  const btn = document.getElementById('login-btn');
-  btn.innerHTML = '<i class="fas fa-spinner fa-spin mr-2"></i>Logging in...';
-  btn.disabled = true;
-  try {
-    const res = await API.post('/auth/login', { email, password });
-    if (res.success) {
-      State.token = res.data.token;
-      State.user = res.data.user;
-      localStorage.setItem('cc_token', State.token);
-      localStorage.setItem('cc_user', JSON.stringify(State.user));
-      initAuthUI();
-      toast('Welcome back, ' + State.user.name + '!', 'success');
-      routeToDashboard();
-    } else {
-      toast(res.message || 'Login failed', 'error');
-      btn.innerHTML = '<i class="fas fa-sign-in-alt mr-2"></i>Login';
-      btn.disabled = false;
-    }
-  } catch { toast('Network error. Try again.', 'error'); btn.innerHTML = '<i class="fas fa-sign-in-alt mr-2"></i>Login'; btn.disabled = false; }
-}
-
-async function register(e) {
-  e.preventDefault();
-  const body = {
-    name: document.getElementById('reg-name').value,
-    email: document.getElementById('reg-email').value,
-    phone: document.getElementById('reg-phone').value,
-    password: document.getElementById('reg-password').value,
-    role: document.getElementById('reg-role').value,
-    city: document.getElementById('reg-city').value,
-    area: document.getElementById('reg-area').value,
-  };
-  const btn = document.getElementById('reg-btn');
-  btn.innerHTML = '<i class="fas fa-spinner fa-spin mr-2"></i>Registering...';
-  btn.disabled = true;
-  const res = await API.post('/auth/register', body);
-  if (res.success) {
-    toast('Registration successful! Please verify OTP.', 'success');
-    showPage('login');
+// ── Auth ─────────────────────────────────────────────────────
+function initAuth() {
+  const tk = localStorage.getItem('cc_token');
+  const u = localStorage.getItem('cc_user');
+  if (tk && u) {
+    State.token = tk;
+    State.user = JSON.parse(u);
+    initAuthUI();
+    routeToDashboard();
   } else {
-    toast(res.message || 'Registration failed', 'error');
-    btn.innerHTML = '<i class="fas fa-user-plus mr-2"></i>Create Account';
-    btn.disabled = false;
+    showPage('landing');
   }
 }
 
 function logout() {
-  State.user = null; State.token = null;
+  API.post('/auth/logout', {});
+  State.token = null;
+  State.user = null;
   localStorage.removeItem('cc_token');
   localStorage.removeItem('cc_user');
-  document.getElementById('nav-public').classList.remove('hidden');
   document.getElementById('nav-auth').classList.add('hidden');
+  document.getElementById('nav-public').classList.remove('hidden');
+  document.getElementById('user-dropdown').classList.add('hidden');
   showPage('landing');
   toast('Logged out successfully', 'info');
 }
 
+function initAuthUI() {
+  const u = State.user;
+  if (!u) return;
+  document.getElementById('nav-auth').classList.remove('hidden');
+  document.getElementById('nav-public').classList.add('hidden');
+  const initials = u.name.split(' ').map(w => w[0]).join('').substring(0, 2).toUpperCase();
+  document.getElementById('nav-avatar').textContent = initials;
+  document.getElementById('nav-username').textContent = u.name.split(' ')[0];
+  const roleMap = { super_admin: 'Super Admin', doctor: 'Doctor', caretaker: 'Caretaker', family_member: 'Family', patient: 'Patient' };
+  document.getElementById('nav-role').textContent = roleMap[u.role] || u.role;
+  document.getElementById('dropdown-name').textContent = u.name;
+  document.getElementById('dropdown-email').textContent = u.email;
+  loadNotifCount();
+}
+
 function routeToDashboard() {
-  const role = State.user?.role;
-  if (role === 'super_admin') showPage('admin-dashboard');
-  else if (role === 'doctor') showPage('doctor-dashboard');
-  else if (role === 'caretaker') showPage('caretaker-dashboard');
-  else if (role === 'family_member') showPage('family-dashboard');
-  else if (role === 'patient') showPage('patient-dashboard');
+  const r = State.user?.role;
+  if (r === 'super_admin') showPage('admin');
+  else if (r === 'doctor') showPage('doctor-dashboard');
+  else if (r === 'caretaker') showPage('caretaker-dashboard');
+  else if (r === 'family_member') showPage('dashboard');
+  else if (r === 'patient') showPage('dashboard');
   else showPage('landing');
 }
 
-function initAuthUI() {
-  if (!State.user) return;
-  document.getElementById('nav-public').classList.add('hidden');
-  document.getElementById('nav-auth').classList.remove('hidden');
-  const initials = State.user.name.split(' ').map(n => n[0]).join('').substring(0, 2).toUpperCase();
-  document.getElementById('nav-avatar').textContent = initials;
-  document.getElementById('nav-username').textContent = State.user.name;
-  document.getElementById('nav-role').textContent = State.user.role.replace(/_/g, ' ').replace(/\b\w/g, c => c.toUpperCase());
-  document.getElementById('dropdown-name').textContent = State.user.name;
-  document.getElementById('dropdown-email').textContent = State.user.email;
-  loadNotifications();
-}
-
-// ── Navigation ──────────────────────────────────────────────
-function showPage(page) {
-  State.currentPage = page;
-  const content = document.getElementById('page-content');
-  content.innerHTML = '<div class="flex items-center justify-center py-20"><div class="w-10 h-10 border-4 border-blue-600 border-t-transparent rounded-full animate-spin"></div></div>';
-  closeAllPanels();
-  window.scrollTo(0, 0);
-  const pages = {
-    'landing': renderLanding,
-    'login': renderLogin,
-    'register': renderRegister,
-    'admin-dashboard': renderAdminDashboard,
-    'doctor-dashboard': renderDoctorDashboard,
-    'caretaker-dashboard': renderCaretakerDashboard,
-    'family-dashboard': renderFamilyDashboard,
-    'patient-dashboard': renderPatientDashboard,
-    'caretakers-list': renderCaretakersList,
-    'doctors-list': renderDoctorsList,
-    'bookings': renderBookings,
-    'health-logs': renderHealthLogs,
-    'emergency': renderEmergency,
-    'medicines': renderMedicines,
-    'payments': renderPayments,
-    'reviews': renderReviews,
-    'map-view': renderMapView,
-    'profile': renderProfile,
-    'settings': renderSettings,
-    'admin-users': renderAdminUsers,
-    'admin-kyc': renderAdminKYC,
-    'admin-doctors': renderAdminDoctors,
-    'admin-analytics': renderAdminAnalytics,
-    'video-consultation': renderVideoConsultation,
-  };
-  const fn = pages[page];
-  if (fn) fn();
-  else content.innerHTML = '<div class="text-center py-20 text-gray-500">Page not found</div>';
-}
-
-function navigateTo(page) { showPage(page); }
-function closeAllPanels() {
-  document.getElementById('user-dropdown').classList.add('hidden');
-  document.getElementById('notifications-panel').classList.add('hidden');
-}
-function toggleUserMenu() { document.getElementById('user-dropdown').classList.toggle('hidden'); document.getElementById('notifications-panel').classList.add('hidden'); }
-function toggleNotifications() { document.getElementById('notifications-panel').classList.toggle('hidden'); document.getElementById('user-dropdown').classList.add('hidden'); }
-function toggleMobileMenu() { document.getElementById('mobile-menu').classList.toggle('hidden'); }
-function closeMobileMenu() { document.getElementById('mobile-menu').classList.add('hidden'); }
-
-async function loadNotifications() {
-  if (!State.user) return;
-  const res = await API.get('/notifications?userId=' + State.user.id);
+async function login(e) {
+  e.preventDefault();
+  const email = document.getElementById('login-email').value.trim();
+  const password = document.getElementById('login-password').value;
+  if (!email || !password) { toast('Enter email and password', 'warning'); return; }
+  const btn = document.getElementById('login-btn');
+  btn.disabled = true;
+  btn.innerHTML = '<i class="fas fa-spinner fa-spin mr-2"></i>Logging in…';
+  const res = await API.post('/auth/login', { email, password });
   if (res.success) {
-    State.notifications = res.data;
-    const unread = res.unreadCount || 0;
-    const badge = document.getElementById('notif-badge');
-    if (unread > 0) { badge.textContent = unread; badge.classList.remove('hidden'); }
-    else badge.classList.add('hidden');
-    renderNotificationsList();
+    State.token = res.data.token;
+    State.user = res.data.user;
+    localStorage.setItem('cc_token', State.token);
+    localStorage.setItem('cc_user', JSON.stringify(State.user));
+    initAuthUI();
+    toast('Welcome, ' + State.user.name + '!', 'success');
+    routeToDashboard();
+  } else {
+    toast(res.message || 'Login failed', 'error');
+    btn.disabled = false;
+    btn.innerHTML = '<i class="fas fa-sign-in-alt mr-2"></i>Login';
   }
 }
 
-function renderNotificationsList() {
-  const list = document.getElementById('notifications-list');
-  if (!list) return;
-  const icons = { booking: 'fa-calendar-check notif-icon-booking', health: 'fa-heart-pulse notif-icon-health', payment: 'fa-credit-card notif-icon-payment', emergency: 'fa-exclamation-triangle notif-icon-emergency', medicine: 'fa-pills notif-icon-medicine', system: 'fa-bell notif-icon-system' };
-  list.innerHTML = State.notifications.length ? State.notifications.slice(0, 8).map(n => `
-    <div class="notif-item ${n.isRead ? '' : 'unread'}" onclick="markRead('${n.id}')">
-      <div class="flex items-start gap-3">
-        <div class="w-8 h-8 rounded-full flex items-center justify-center flex-shrink-0 ${icons[n.type] || icons.system}">
-          <i class="fas ${icons[n.type]?.split(' ')[0] || 'fa-bell'} text-xs"></i>
-        </div>
-        <div class="flex-1 min-w-0">
-          <div class="text-sm font-semibold text-gray-800">${n.title}</div>
-          <div class="text-xs text-gray-500 mt-0.5 line-clamp-2">${n.message}</div>
-          <div class="text-xs text-gray-400 mt-1">${timeAgo(n.createdAt)}</div>
-        </div>
-      </div>
-    </div>`).join('') : '<div class="p-6 text-center text-gray-400 text-sm">No notifications</div>';
+async function register(e) {
+  e.preventDefault();
+  const role = document.getElementById('reg-role').value;
+  const body = {
+    name: document.getElementById('reg-name').value.trim(),
+    email: document.getElementById('reg-email').value.trim(),
+    phone: document.getElementById('reg-phone').value.trim(),
+    password: document.getElementById('reg-password').value,
+    role,
+    city: document.getElementById('reg-city').value,
+    area: document.getElementById('reg-area').value.trim(),
+    gender: document.getElementById('reg-gender') ? document.getElementById('reg-gender').value : 'female'
+  };
+  if (!body.name || !body.email || !body.phone || !body.password || !body.role) {
+    toast('All fields required', 'warning'); return;
+  }
+  const btn = document.getElementById('reg-btn');
+  btn.disabled = true;
+  btn.innerHTML = '<i class="fas fa-spinner fa-spin mr-2"></i>Registering…';
+  const res = await API.post('/auth/register', body);
+  if (res.success) {
+    State.token = res.data.token;
+    State.user = res.data.user;
+    localStorage.setItem('cc_token', State.token);
+    localStorage.setItem('cc_user', JSON.stringify(State.user));
+    initAuthUI();
+    toast('Registration successful! OTP: ' + res.data.otp, 'success');
+    showPage('otp-verify');
+  } else {
+    toast(res.message || 'Registration failed', 'error');
+    btn.disabled = false;
+    btn.innerHTML = '<i class="fas fa-user-plus mr-2"></i>Register';
+  }
 }
 
-async function markRead(id) {
-  await API.put('/notifications/' + id + '/read', {});
-  const n = State.notifications.find(n => n.id === id);
-  if (n) n.isRead = true;
-  renderNotificationsList();
+async function forgotPassword(e) {
+  e.preventDefault();
+  const email = document.getElementById('forgot-email').value.trim();
+  if (!email) { toast('Enter email', 'warning'); return; }
+  const res = await API.post('/auth/forgot-password', { email });
+  if (res.success) {
+    toast('OTP sent! Demo OTP: ' + res.data?.otp, 'success');
+    showPage('reset-password', { email });
+  } else toast(res.message, 'error');
+}
+
+async function resetPassword(e) {
+  e.preventDefault();
+  const email = document.getElementById('reset-email').value.trim();
+  const otp = document.getElementById('reset-otp').value.trim();
+  const newPassword = document.getElementById('reset-password').value;
+  if (!email || !otp || !newPassword) { toast('All fields required', 'warning'); return; }
+  const res = await API.post('/auth/reset-password', { email, otp, newPassword });
+  if (res.success) {
+    toast('Password reset! Please login.', 'success');
+    showPage('login');
+  } else toast(res.message, 'error');
+}
+
+async function verifyOTP(e) {
+  e.preventDefault();
+  const email = State.user?.email || document.getElementById('otp-email').value;
+  const otp = document.getElementById('otp-input').value.trim();
+  const res = await API.post('/auth/verify-otp', { email, otp });
+  if (res.success) {
+    if (State.user) State.user.isVerified = true;
+    toast('Verified! Welcome to CareConnect', 'success');
+    routeToDashboard();
+  } else toast(res.message, 'error');
+}
+
+// ── Notifications ────────────────────────────────────────────
+async function loadNotifCount() {
+  const res = await API.get('/notifications?userId=' + State.user?.id);
+  if (res.success) {
+    const unread = res.data.filter(n => !n.isRead).length;
+    const badge = document.getElementById('notif-badge');
+    if (badge) { badge.textContent = unread; badge.classList.toggle('hidden', unread === 0); }
+    State.notifications = res.data;
+  }
+}
+
+function toggleNotifications() {
+  const panel = document.getElementById('notifications-panel');
+  panel.classList.toggle('hidden');
+  if (!panel.classList.contains('hidden')) renderNotifPanel();
+}
+
+function renderNotifPanel() {
+  const list = document.getElementById('notifications-list');
+  if (!list) return;
+  const icons = { booking: 'fa-calendar', payment: 'fa-credit-card', emergency: 'fa-exclamation-triangle', health: 'fa-heartbeat', medicine: 'fa-pills', system: 'fa-bell' };
+  const colors = { booking: 'text-blue-500', payment: 'text-green-500', emergency: 'text-red-500', health: 'text-orange-500', medicine: 'text-purple-500', system: 'text-gray-500' };
+  list.innerHTML = State.notifications.length ? State.notifications.slice(0, 10).map(n => `
+    <div class="px-4 py-3 ${n.isRead ? '' : 'bg-blue-50'} border-b border-gray-100 hover:bg-gray-50 transition">
+      <div class="flex items-start gap-3">
+        <i class="fas ${icons[n.type]} ${colors[n.type]} mt-0.5 text-sm flex-shrink-0"></i>
+        <div class="flex-1 min-w-0">
+          <div class="font-semibold text-gray-800 text-sm">${n.title}</div>
+          <div class="text-gray-500 text-xs mt-0.5 leading-relaxed">${n.message}</div>
+          <div class="text-gray-400 text-xs mt-1">${fmtDate(n.createdAt)}</div>
+        </div>
+        ${!n.isRead ? '<div class="w-2 h-2 bg-blue-500 rounded-full flex-shrink-0 mt-1"></div>' : ''}
+      </div>
+    </div>
+  `).join('') : '<div class="p-6 text-center text-gray-400 text-sm">No notifications</div>';
 }
 
 async function markAllRead() {
-  if (!State.user) return;
-  await API.put('/notifications/mark-all-read', { userId: State.user.id });
+  await API.put('/notifications/mark-all-read', { userId: State.user?.id });
   State.notifications.forEach(n => n.isRead = true);
-  document.getElementById('notif-badge').classList.add('hidden');
-  renderNotificationsList();
+  renderNotifPanel();
+  const badge = document.getElementById('notif-badge');
+  if (badge) badge.classList.add('hidden');
   toast('All notifications marked as read', 'success');
 }
 
-// ── Helpers ──────────────────────────────────────────────────
-function timeAgo(dateStr) {
-  const diff = Date.now() - new Date(dateStr).getTime();
-  const mins = Math.floor(diff / 60000);
-  if (mins < 1) return 'just now';
-  if (mins < 60) return mins + 'm ago';
-  const hrs = Math.floor(mins / 60);
-  if (hrs < 24) return hrs + 'h ago';
-  return Math.floor(hrs / 24) + 'd ago';
-}
-function fmt(n) { return new Intl.NumberFormat('en-IN').format(n); }
-function fmtCurrency(n) { return '₹' + fmt(n); }
-function badge(status) {
-  return `<span class="badge badge-${status}">${status.charAt(0).toUpperCase()+status.slice(1)}</span>`;
-}
-function stars(rating) {
-  let s = '';
-  for (let i = 1; i <= 5; i++) s += `<i class="fas fa-star star ${i <= rating ? '' : 'empty'}"></i>`;
-  return `<div class="stars">${s}</div>`;
-}
-function roleBadge(role) {
-  const labels = { super_admin: 'Super Admin', doctor: 'Doctor', caretaker: 'Caretaker', family_member: 'Family Member', patient: 'Patient' };
-  return `<span class="badge badge-role-${role}">${labels[role] || role}</span>`;
-}
-function skillChip(skill) {
-  const labels = { elder_care: 'Elder Care', bedridden_care: 'Bedridden Care', dementia_care: 'Dementia Care', post_surgery: 'Post Surgery', diabetes_care: 'Diabetes Care', medication_management: 'Medication Mgmt', physiotherapy_assist: 'Physiotherapy', wound_care: 'Wound Care', palliative_care: 'Palliative Care' };
-  return `<span style="background:#dbeafe;color:#1e40af;padding:.2rem .6rem;border-radius:999px;font-size:.7rem;font-weight:600">${labels[skill] || skill}</span>`;
-}
+// ── Navigation ───────────────────────────────────────────────
+function toggleUserMenu() { document.getElementById('user-dropdown').classList.toggle('hidden'); }
+function toggleMobileMenu() { document.getElementById('mobile-menu').classList.toggle('hidden'); }
+function closeMobileMenu() { document.getElementById('mobile-menu').classList.add('hidden'); }
 
-// ── LANDING PAGE ─────────────────────────────────────────────
-function renderLanding() {
-  document.getElementById('page-content').innerHTML = `
-  <div class="page">
-    <!-- Hero -->
-    <section class="hero-gradient hero-pattern text-white py-24 px-4">
-      <div class="max-w-5xl mx-auto text-center">
-        <div class="inline-flex items-center gap-2 bg-white/10 backdrop-blur rounded-full px-4 py-1.5 text-sm mb-6 border border-white/20">
-          <span class="w-2 h-2 bg-green-400 rounded-full animate-pulse"></span>
-          Trusted by 5000+ families across Mumbai & Thane
-        </div>
-        <h1 class="text-5xl md:text-6xl font-poppins font-bold mb-6 leading-tight">
-          Expert Care for Your <br><span style="background:linear-gradient(90deg,#60a5fa,#a78bfa);-webkit-background-clip:text;-webkit-text-fill-color:transparent">Loved Ones</span>
-        </h1>
-        <p class="text-xl text-blue-200 mb-10 max-w-2xl mx-auto">Connect with verified caretakers, consult specialist doctors, and monitor your patient's health — all from one platform.</p>
-        <div class="flex flex-wrap justify-center gap-4">
-          <button onclick="showPage('register')" class="btn btn-lg" style="background:linear-gradient(135deg,#16a34a,#15803d);color:#fff;box-shadow:0 8px 24px rgba(22,163,74,.4)">
-            <i class="fas fa-user-plus"></i> Get Started Free
+document.addEventListener('click', function(e) {
+  const menu = document.getElementById('user-dropdown');
+  const container = document.getElementById('user-menu-container');
+  if (menu && container && !container.contains(e.target)) menu.classList.add('hidden');
+  const notifPanel = document.getElementById('notifications-panel');
+  const notifBtn = e.target.closest('[onclick="toggleNotifications()"]');
+  if (notifPanel && !notifPanel.contains(e.target) && !notifBtn) notifPanel.classList.add('hidden');
+});
+
+// ── Page Router ──────────────────────────────────────────────
+function showPage(page, params = {}) {
+  if (!State.user && !['landing','login','register','forgot','reset-password','otp-verify'].includes(page)) {
+    showPage('login'); return;
+  }
+  State.currentPage = page;
+  closeMobileMenu();
+  const content = document.getElementById('page-content');
+  content.innerHTML = '<div class="flex items-center justify-center h-64"><div class="animate-spin w-8 h-8 border-4 border-blue-200 border-t-blue-600 rounded-full"></div></div>';
+  const pages = {
+    landing: renderLanding,
+    login: renderLogin,
+    register: renderRegister,
+    forgot: renderForgotPassword,
+    'reset-password': renderResetPassword,
+    'otp-verify': renderOTPVerify,
+    dashboard: renderDashboard,
+    'doctor-dashboard': renderDoctorDashboard,
+    'caretaker-dashboard': renderCaretakerDashboard,
+    bookings: renderBookings,
+    'new-booking': renderNewBooking,
+    'caretakers-list': renderCaretakers,
+    'doctors-list': renderDoctors,
+    'health-logs': renderHealthLogs,
+    emergency: renderEmergency,
+    medicines: renderMedicines,
+    payments: renderPayments,
+    'payment-details': renderPaymentDetails,
+    reviews: renderReviews,
+    'map-view': renderMapView,
+    profile: renderProfile,
+    settings: renderSettings,
+    admin: renderAdminDashboard,
+    'admin-users': renderAdminUsers,
+    'admin-kyc': renderAdminKYC,
+    'admin-bookings': renderAdminBookings,
+    'admin-revenue': renderAdminRevenue,
+    'admin-doctors': renderAdminDoctors,
+    'admin-packages': renderAdminPackages,
+    'admin-map': renderAdminMap,
+  };
+  const renderer = pages[page];
+  if (renderer) renderer(content, params);
+  else content.innerHTML = '<div class="p-8 text-center text-gray-500">Page not found</div>';
+  window.scrollTo(0, 0);
+}
+window.showPage = showPage;
+
+// ── Sidebar helpers ──────────────────────────────────────────
+function sidebar(links) {
+  const role = State.user?.role || '';
+  return `
+  <aside class="hidden lg:block w-64 flex-shrink-0">
+    <div class="bg-white rounded-2xl shadow-sm border border-gray-100 p-4 sticky top-20">
+      <div class="space-y-1">
+        ${links.map(l => `
+          <button onclick="showPage('${l.page}')" class="w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm font-medium transition-all ${State.currentPage === l.page ? 'bg-blue-600 text-white' : 'text-gray-600 hover:bg-gray-100 hover:text-gray-900'}">
+            <i class="fas ${l.icon} w-4 text-center"></i>
+            <span>${l.label}</span>
+            ${l.badge ? `<span class="ml-auto bg-red-500 text-white text-xs px-1.5 py-0.5 rounded-full">${l.badge}</span>` : ''}
           </button>
-          <button onclick="showPage('caretakers-list')" class="btn btn-lg" style="background:rgba(255,255,255,.1);color:#fff;border:2px solid rgba(255,255,255,.3)">
-            <i class="fas fa-search"></i> Browse Caretakers
-          </button>
-        </div>
-        <!-- Quick stats -->
-        <div class="grid grid-cols-2 md:grid-cols-4 gap-4 mt-16 max-w-3xl mx-auto">
-          ${[['5000+','Families Served'],['500+','Verified Caretakers'],['150+','Expert Doctors'],['98%','Satisfaction Rate']].map(([v,l])=>`
-          <div class="bg-white/10 backdrop-blur rounded-2xl p-4 border border-white/15">
-            <div class="text-3xl font-poppins font-bold text-white">${v}</div>
-            <div class="text-sm text-blue-200 mt-1">${l}</div>
-          </div>`).join('')}
-        </div>
-      </div>
-    </section>
-
-    <!-- Features -->
-    <section id="features" class="py-20 px-4 bg-white">
-      <div class="max-w-6xl mx-auto">
-        <div class="text-center mb-14">
-          <h2 class="text-4xl font-poppins font-bold text-gray-900 mb-4">Everything You Need</h2>
-          <p class="text-gray-500 text-lg max-w-xl mx-auto">A complete care management ecosystem built for India's elderly care needs.</p>
-        </div>
-        <div class="grid md:grid-cols-3 gap-6">
-          ${[
-            ['fa-user-nurse','#3b82f6','Smart Matching','AI-powered caretaker matching based on location, skills & availability.'],
-            ['fa-calendar-check','#16a34a','Easy Booking','Hourly, daily or monthly bookings with instant confirmation.'],
-            ['fa-map-marker-alt','#f97316','Live Tracking','Real-time GPS tracking of caretakers with geo-fence alerts.'],
-            ['fa-heart-pulse','#ef4444','Health Monitoring','Daily vital logs — BP, sugar, pulse — with trend graphs.'],
-            ['fa-exclamation-triangle','#dc2626','SOS Emergency','One-click SOS alert notifies family, doctor & nearby caretakers.'],
-            ['fa-video','#7c3aed','Video Consult','WebRTC-based video consultation with specialist doctors.'],
-            ['fa-pills','#0891b2','Medicine Reminders','Smart medication scheduling with caretaker reminders.'],
-            ['fa-credit-card','#059669','Secure Payments','Razorpay integration — UPI, cards, wallets. Subscription plans.'],
-            ['fa-star','#f59e0b','Ratings & Reviews','Transparent rating system for all caretakers and doctors.'],
-          ].map(([icon, color, title, desc]) => `
-          <div class="card p-6">
-            <div class="feature-icon mb-4" style="background:${color}18;color:${color}"><i class="fas ${icon}"></i></div>
-            <h3 class="font-bold text-gray-900 text-lg mb-2">${title}</h3>
-            <p class="text-gray-500 text-sm leading-relaxed">${desc}</p>
-          </div>`).join('')}
-        </div>
-      </div>
-    </section>
-
-    <!-- How it works -->
-    <section id="how-it-works" class="py-20 px-4 bg-gray-50">
-      <div class="max-w-4xl mx-auto">
-        <div class="text-center mb-14">
-          <h2 class="text-4xl font-poppins font-bold text-gray-900 mb-4">How It Works</h2>
-          <p class="text-gray-500 text-lg">Get started in 3 simple steps</p>
-        </div>
-        <div class="grid md:grid-cols-3 gap-8">
-          ${[['1','Register & Profile','Create your account, add patient details and required care needs.','fa-user-plus','#2563eb'],
-             ['2','Find & Book','Browse verified caretakers, check profiles, ratings and book instantly.','fa-search','#16a34a'],
-             ['3','Monitor & Relax','Track health, get alerts, and communicate — all in one dashboard.','fa-shield-alt','#7c3aed']].map(([num,title,desc,icon,color])=>`
-          <div class="text-center">
-            <div class="w-16 h-16 rounded-2xl flex items-center justify-center mx-auto mb-4" style="background:${color}18;color:${color}">
-              <i class="fas ${icon} text-2xl"></i>
-            </div>
-            <div class="w-8 h-8 rounded-full flex items-center justify-center mx-auto mb-3" style="background:${color};color:#fff;font-weight:700">${num}</div>
-            <h3 class="font-bold text-gray-900 text-lg mb-2">${title}</h3>
-            <p class="text-gray-500 text-sm">${desc}</p>
-          </div>`).join('')}
-        </div>
-      </div>
-    </section>
-
-    <!-- Pricing -->
-    <section id="pricing" class="py-20 px-4 bg-white">
-      <div class="max-w-5xl mx-auto">
-        <div class="text-center mb-14">
-          <h2 class="text-4xl font-poppins font-bold text-gray-900 mb-4">Simple Pricing</h2>
-          <p class="text-gray-500 text-lg">Choose a plan that fits your family's needs</p>
-        </div>
-        <div class="grid md:grid-cols-3 gap-6 items-start">
-          ${[
-            {plan:'Basic',price:'₹999',period:'/month',color:'#64748b',features:['Up to 1 Patient','Health Log Tracking','Medicine Reminders','Emergency SOS','Email Support'],cta:'Get Basic'},
-            {plan:'Premium',price:'₹2,999',period:'/month',color:'#2563eb',features:['Up to 3 Patients','All Basic Features','Video Consultations','Live GPS Tracking','Priority Support','Health Trend Reports'],cta:'Get Premium',featured:true},
-            {plan:'Emergency',price:'₹499',period:'/incident',color:'#dc2626',features:['Instant SOS Dispatch','24/7 Emergency Response','Ambulance Coordination','Doctor on Call','Incident Reports'],cta:'Get Emergency'},
-          ].map(p=>`
-          <div class="pricing-card ${p.featured?'featured':''}">
-            ${p.featured?'<div class="text-center mb-4"><span style="background:#2563eb;color:#fff;padding:.25rem 1rem;border-radius:999px;font-size:.75rem;font-weight:700">MOST POPULAR</span></div>':''}
-            <div class="text-center mb-6">
-              <h3 class="text-xl font-bold text-gray-900 mb-2">${p.plan}</h3>
-              <div class="text-4xl font-poppins font-bold" style="color:${p.color}">${p.price}<span class="text-base font-normal text-gray-400">${p.period}</span></div>
-            </div>
-            <ul class="space-y-3 mb-8">
-              ${p.features.map(f=>`<li class="flex items-center gap-2 text-sm text-gray-600"><i class="fas fa-check-circle" style="color:${p.color}"></i>${f}</li>`).join('')}
-            </ul>
-            <button onclick="showPage('register')" class="btn w-full" style="background:${p.color};color:#fff">${p.cta}</button>
-          </div>`).join('')}
-        </div>
-      </div>
-    </section>
-
-    <!-- CTA -->
-    <section class="py-20 px-4" style="background:linear-gradient(135deg,#1e3a8a,#2563eb)">
-      <div class="max-w-2xl mx-auto text-center text-white">
-        <i class="fas fa-heart-pulse text-5xl mb-6 animate-heartbeat" style="color:#93c5fd"></i>
-        <h2 class="text-4xl font-poppins font-bold mb-4">Start Caring Today</h2>
-        <p class="text-blue-200 text-lg mb-8">Join thousands of families who trust CareConnect for their loved ones.</p>
-        <button onclick="showPage('register')" class="btn btn-lg" style="background:#fff;color:#1d4ed8">
-          <i class="fas fa-rocket"></i> Get Started — It's Free
-        </button>
-      </div>
-    </section>
-
-    <!-- Footer -->
-    <footer class="bg-gray-900 text-gray-400 py-10 px-4">
-      <div class="max-w-6xl mx-auto grid md:grid-cols-4 gap-8 mb-8">
-        <div>
-          <div class="flex items-center gap-2 mb-3">
-            <div class="w-8 h-8 bg-blue-600 rounded-lg flex items-center justify-center"><i class="fas fa-heart-pulse text-white text-xs"></i></div>
-            <span class="text-white font-poppins font-bold">CareConnect</span>
-          </div>
-          <p class="text-sm leading-relaxed">Trusted elderly care platform serving Mumbai, Thane & Navi Mumbai.</p>
-        </div>
-        <div><h4 class="text-white font-semibold mb-3">Services</h4><ul class="space-y-2 text-sm">${['Home Care','Doctor Consult','Emergency SOS','Medicine Reminder'].map(s=>`<li>${s}</li>`).join('')}</ul></div>
-        <div><h4 class="text-white font-semibold mb-3">Company</h4><ul class="space-y-2 text-sm">${['About Us','Careers','Blog','Contact'].map(s=>`<li>${s}</li>`).join('')}</ul></div>
-        <div><h4 class="text-white font-semibold mb-3">Contact</h4><ul class="space-y-2 text-sm">
-          <li><i class="fas fa-phone mr-2"></i>1800-CARE-123</li>
-          <li><i class="fas fa-envelope mr-2"></i>support@careconnect.in</li>
-          <li><i class="fas fa-map-marker-alt mr-2"></i>Mumbai, Maharashtra</li>
-        </ul></div>
-      </div>
-      <div class="border-t border-gray-800 pt-6 text-center text-sm">© 2024 CareConnect. All rights reserved. Made with ❤️ for India's elderly.</div>
-    </footer>
-  </div>`;
-}
-
-// ── LOGIN PAGE ───────────────────────────────────────────────
-function renderLogin() {
-  document.getElementById('page-content').innerHTML = `
-  <div class="auth-container">
-    <div class="auth-card">
-      <div class="text-center mb-8">
-        <div class="w-16 h-16 bg-gradient-to-br from-blue-600 to-indigo-700 rounded-2xl flex items-center justify-center mx-auto mb-4">
-          <i class="fas fa-heart-pulse text-white text-2xl"></i>
-        </div>
-        <h1 class="text-2xl font-poppins font-bold text-gray-900">Welcome Back</h1>
-        <p class="text-gray-500 mt-1">Sign in to CareConnect</p>
-      </div>
-
-      <!-- Demo Credentials -->
-      <div style="background:#eff6ff;border:1px solid #bfdbfe;border-radius:12px;padding:1rem;margin-bottom:1.5rem">
-        <p class="text-xs font-bold text-blue-700 mb-2"><i class="fas fa-key mr-1"></i>DEMO CREDENTIALS</p>
-        <div class="grid grid-cols-1 gap-1">
-          ${[
-            ['Super Admin','admin@careconnect.in','admin123'],
-            ['Family Member','family@careconnect.in','family123'],
-            ['Doctor','doctor@careconnect.in','doctor123'],
-            ['Caretaker','caretaker@careconnect.in','care123'],
-            ['Patient','patient@careconnect.in','patient123'],
-          ].map(([role,email,pass])=>`
-          <button onclick="fillLogin('${email}','${pass}')" class="text-left px-3 py-1.5 rounded-lg hover:bg-blue-100 transition text-xs">
-            <span class="font-bold text-blue-800">${role}:</span>
-            <span class="text-blue-600">${email}</span>
-          </button>`).join('')}
-        </div>
-      </div>
-
-      <form onsubmit="login(event)">
-        <div class="form-group mb-4">
-          <label class="form-label">Email Address</label>
-          <input id="login-email" type="email" class="form-control" placeholder="you@example.com" required />
-        </div>
-        <div class="form-group mb-6">
-          <label class="form-label">Password</label>
-          <div class="relative">
-            <input id="login-password" type="password" class="form-control pr-12" placeholder="••••••••" required />
-            <button type="button" onclick="togglePwd('login-password')" class="absolute right-3 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-600">
-              <i class="fas fa-eye"></i>
-            </button>
-          </div>
-        </div>
-        <button id="login-btn" type="submit" class="btn btn-primary w-full btn-lg">
-          <i class="fas fa-sign-in-alt"></i> Login
-        </button>
-      </form>
-
-      <div class="mt-6 text-center">
-        <a onclick="showPage('register')" class="text-sm text-blue-600 hover:text-blue-700 cursor-pointer font-medium">
-          Don't have an account? <strong>Register →</strong>
-        </a>
+        `).join('')}
       </div>
     </div>
+  </aside>`;
+}
+
+function mobileNav(links) {
+  return `<div class="lg:hidden flex overflow-x-auto gap-2 pb-2 mb-4 scrollbar-hide">
+    ${links.map(l => `
+      <button onclick="showPage('${l.page}')" class="flex-shrink-0 flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-medium transition-all ${State.currentPage === l.page ? 'bg-blue-600 text-white' : 'bg-white text-gray-600 border border-gray-200'}">
+        <i class="fas ${l.icon}"></i><span>${l.label}</span>
+      </button>
+    `).join('')}
   </div>`;
 }
 
-function fillLogin(email, pass) {
-  document.getElementById('login-email').value = email;
-  document.getElementById('login-password').value = pass;
-}
-function togglePwd(id) {
-  const el = document.getElementById(id);
-  el.type = el.type === 'password' ? 'text' : 'password';
+function familyLinks() {
+  return [
+    { page: 'dashboard', icon: 'fa-home', label: 'Dashboard' },
+    { page: 'caretakers-list', icon: 'fa-user-nurse', label: 'Find Caretaker' },
+    { page: 'bookings', icon: 'fa-calendar-check', label: 'Bookings' },
+    { page: 'doctors-list', icon: 'fa-stethoscope', label: 'Doctors' },
+    { page: 'health-logs', icon: 'fa-heartbeat', label: 'Health Logs' },
+    { page: 'medicines', icon: 'fa-pills', label: 'Medicines' },
+    { page: 'payments', icon: 'fa-credit-card', label: 'Payments' },
+    { page: 'emergency', icon: 'fa-exclamation-triangle', label: 'Emergency' },
+    { page: 'map-view', icon: 'fa-map-marked-alt', label: 'Map View' },
+    { page: 'reviews', icon: 'fa-star', label: 'Reviews' },
+  ];
 }
 
-// ── REGISTER PAGE ────────────────────────────────────────────
-function renderRegister() {
-  document.getElementById('page-content').innerHTML = `
-  <div class="auth-container py-8">
-    <div class="auth-card" style="max-width:520px">
-      <div class="text-center mb-6">
-        <div class="w-16 h-16 bg-gradient-to-br from-green-500 to-emerald-600 rounded-2xl flex items-center justify-center mx-auto mb-4">
-          <i class="fas fa-user-plus text-white text-2xl"></i>
+function adminLinks() {
+  return [
+    { page: 'admin', icon: 'fa-tachometer-alt', label: 'Dashboard' },
+    { page: 'admin-users', icon: 'fa-users', label: 'Users' },
+    { page: 'admin-kyc', icon: 'fa-id-card', label: 'KYC Approvals' },
+    { page: 'admin-doctors', icon: 'fa-stethoscope', label: 'Doctor Approvals' },
+    { page: 'admin-bookings', icon: 'fa-calendar-check', label: 'All Bookings' },
+    { page: 'admin-revenue', icon: 'fa-chart-line', label: 'Revenue & Commission' },
+    { page: 'admin-packages', icon: 'fa-box-open', label: 'Package Pricing' },
+    { page: 'admin-map', icon: 'fa-map', label: 'GIS Map' },
+  ];
+}
+
+// ─────────────────────────────────────────────────────────────
+// LANDING PAGE
+// ─────────────────────────────────────────────────────────────
+function renderLanding(el) {
+  el.innerHTML = `
+  <!-- Hero -->
+  <section class="bg-gradient-to-br from-blue-900 via-blue-800 to-indigo-900 text-white">
+    <div class="max-w-screen-xl mx-auto px-4 py-16 md:py-24">
+      <div class="grid md:grid-cols-2 gap-12 items-center">
+        <div>
+          <div class="inline-flex items-center gap-2 bg-white/10 rounded-full px-4 py-1.5 text-sm mb-6">
+            <i class="fas fa-shield-alt text-green-400"></i> Trusted by 10,000+ families in Mumbai
+          </div>
+          <h1 class="text-4xl md:text-5xl font-poppins font-bold leading-tight mb-6">
+            Professional Care for Your <span class="text-blue-300">Loved Ones</span>
+          </h1>
+          <p class="text-blue-200 text-lg leading-relaxed mb-8">Book verified caretakers, consult specialist doctors, monitor health in real-time & get emergency support — all in one platform.</p>
+          <div class="flex flex-wrap gap-4">
+            <button onclick="showPage('register')" class="bg-white text-blue-900 font-bold px-6 py-3 rounded-xl hover:bg-blue-50 transition">Get Started Free</button>
+            <button onclick="showPage('login')" class="border border-white/30 text-white font-semibold px-6 py-3 rounded-xl hover:bg-white/10 transition">Login</button>
+          </div>
+          <div class="flex flex-wrap gap-6 mt-8 text-sm text-blue-200">
+            <span><i class="fas fa-check-circle text-green-400 mr-1"></i>KYC Verified Caretakers</span>
+            <span><i class="fas fa-check-circle text-green-400 mr-1"></i>Lady & Gentleman Caretakers</span>
+            <span><i class="fas fa-check-circle text-green-400 mr-1"></i>24/7 Emergency SOS</span>
+            <span><i class="fas fa-check-circle text-green-400 mr-1"></i>Transparent 10% Platform Fee</span>
+          </div>
         </div>
-        <h1 class="text-2xl font-poppins font-bold text-gray-900">Create Account</h1>
-        <p class="text-gray-500 mt-1">Join CareConnect today</p>
-      </div>
-      <form onsubmit="register(event)">
-        <div class="grid grid-cols-2 gap-4 mb-4">
-          <div class="form-group"><label class="form-label">Full Name *</label><input id="reg-name" type="text" class="form-control" placeholder="Priya Sharma" required /></div>
-          <div class="form-group"><label class="form-label">Phone *</label><input id="reg-phone" type="tel" class="form-control" placeholder="9876543210" required /></div>
+        <div class="hidden md:grid grid-cols-2 gap-4">
+          ${[
+            ['fa-user-nurse','#3b82f6','Verified Caretakers','1,200+ active'],
+            ['fa-stethoscope','#22c55e','Specialist Doctors','450+ empanelled'],
+            ['fa-map-marker-alt','#f97316','Live Tracking','Real-time GPS'],
+            ['fa-exclamation-triangle','#ef4444','Emergency SOS','< 5 min response']
+          ].map(([ic,col,t,s]) => `
+            <div class="bg-white/10 backdrop-blur rounded-2xl p-5">
+              <i class="fas ${ic} text-2xl mb-3" style="color:${col}"></i>
+              <div class="font-bold text-lg">${t}</div>
+              <div class="text-blue-300 text-sm">${s}</div>
+            </div>
+          `).join('')}
         </div>
-        <div class="form-group mb-4"><label class="form-label">Email *</label><input id="reg-email" type="email" class="form-control" placeholder="you@example.com" required /></div>
-        <div class="form-group mb-4">
-          <label class="form-label">I am a *</label>
-          <select id="reg-role" class="form-control form-select" required>
-            <option value="">Select Role</option>
-            <option value="family_member">Family Member (booking caretaker)</option>
-            <option value="caretaker">Caretaker (Aaya)</option>
-            <option value="doctor">Doctor</option>
-            <option value="patient">Patient</option>
-          </select>
-        </div>
-        <div class="grid grid-cols-2 gap-4 mb-4">
-          <div class="form-group"><label class="form-label">City</label><select id="reg-city" class="form-control form-select"><option>Mumbai</option><option>Thane</option><option>Navi Mumbai</option><option>Pune</option></select></div>
-          <div class="form-group"><label class="form-label">Area</label><input id="reg-area" type="text" class="form-control" placeholder="Bandra West" /></div>
-        </div>
-        <div class="form-group mb-6">
-          <label class="form-label">Password *</label>
-          <input id="reg-password" type="password" class="form-control" placeholder="Min. 6 characters" required minlength="6" />
-        </div>
-        <button id="reg-btn" type="submit" class="btn btn-success w-full btn-lg"><i class="fas fa-user-plus"></i> Create Account</button>
-      </form>
-      <div class="mt-5 text-center">
-        <a onclick="showPage('login')" class="text-sm text-blue-600 cursor-pointer font-medium">Already have an account? <strong>Login →</strong></a>
       </div>
     </div>
-  </div>`;
-}
+  </section>
 
-// ── ADMIN DASHBOARD ──────────────────────────────────────────
-async function renderAdminDashboard() {
-  const res = await API.get('/admin/dashboard');
-  const d = res.data;
-  document.getElementById('page-content').innerHTML = `
-  <div class="dashboard-layout page">
-    ${adminSidebar('dashboard')}
-    <div class="dashboard-content">
-      <div class="flex items-center justify-between mb-6">
-        <div>
-          <h1 class="text-2xl font-poppins font-bold text-gray-900">Admin Dashboard</h1>
-          <p class="text-gray-500 text-sm mt-1">CareConnect Control Center — Mumbai/Thane Region</p>
-        </div>
-        <div class="flex items-center gap-3">
-          <span class="badge badge-approved"><i class="fas fa-circle text-green-500 mr-1" style="font-size:.5rem"></i>System Operational</span>
-          <button onclick="showPage('map-view')" class="btn btn-outline btn-sm"><i class="fas fa-map mr-1"></i>Live Map</button>
-        </div>
+  <!-- Features -->
+  <section id="features" class="py-16 bg-gray-50">
+    <div class="max-w-screen-xl mx-auto px-4">
+      <div class="text-center mb-12">
+        <h2 class="text-3xl font-poppins font-bold text-gray-900 mb-3">Everything Your Family Needs</h2>
+        <p class="text-gray-500 max-w-2xl mx-auto">Comprehensive elder care management platform with cutting-edge features</p>
       </div>
-
-      <!-- Stats Grid -->
-      <div class="stats-grid">
+      <div class="grid sm:grid-cols-2 lg:grid-cols-4 gap-6">
         ${[
-          {icon:'fa-users',color:'#2563eb',bg:'#eff6ff',label:'Total Users',value:d.users.total,sub:'+'+d.users.newThisMonth+' this month'},
-          {icon:'fa-user-nurse',color:'#16a34a',bg:'#f0fdf4',label:'Caretakers',value:d.users.caretakers,sub:'Active on platform'},
-          {icon:'fa-user-doctor',color:'#7c3aed',bg:'#faf5ff',label:'Doctors',value:d.users.doctors,sub:'Verified specialists'},
-          {icon:'fa-calendar-check',color:'#f97316',bg:'#fff7ed',label:'Total Bookings',value:d.bookings.total,sub:d.bookings.ongoing+' ongoing'},
-          {icon:'fa-indian-rupee-sign',color:'#059669',bg:'#ecfdf5',label:'Total Revenue',value:fmtCurrency(d.revenue.total),sub:fmtCurrency(d.revenue.thisMonth)+' this month'},
-          {icon:'fa-exclamation-triangle',color:'#dc2626',bg:'#fff1f2',label:'Active Emergencies',value:d.emergencies.active,sub:d.emergencies.total+' total'},
-          {icon:'fa-id-card',color:'#0891b2',bg:'#f0f9ff',label:'Pending KYC',value:d.verifications.pendingKYC,sub:'Awaiting verification'},
-          {icon:'fa-clock',color:'#9333ea',bg:'#fdf4ff',label:'Pending Doctors',value:d.verifications.pendingDoctors,sub:'Awaiting approval'},
-        ].map(s=>`
-        <div class="card-stat">
-          <div class="flex items-center justify-between mb-3">
-            <div class="stat-icon" style="background:${s.bg};color:${s.color}"><i class="fas ${s.icon}"></i></div>
-            <i class="fas fa-arrow-trend-up text-green-400 text-sm"></i>
+          ['fa-user-nurse','blue','Smart Matching','Location-based caretaker matching with skill filters & gender preference'],
+          ['fa-calendar-check','green','Flexible Bookings','Hourly, daily, weekly or monthly — pay only for what you need'],
+          ['fa-heartbeat','red','Health Monitoring','Track BP, sugar, pulse & get AI-powered health insights'],
+          ['fa-exclamation-triangle','orange','Emergency SOS','One-tap SOS alerts to family, doctors & nearby caretakers'],
+          ['fa-map-marker-alt','purple','Live GPS Tracking','Real-time caretaker location with geo-fencing alerts'],
+          ['fa-pills','yellow','Medicine Reminders','Scheduled alerts & completion tracking for all medications'],
+          ['fa-video','teal','Video Consultation','WebRTC-powered doctor consultations from home'],
+          ['fa-credit-card','indigo','Secure Payments','Razorpay — UPI, card, wallet with transparent billing']
+        ].map(([ic,col,t,s]) => `
+          <div class="bg-white rounded-2xl p-6 shadow-sm border border-gray-100 hover:shadow-md transition">
+            <div class="w-12 h-12 bg-${col}-100 rounded-xl flex items-center justify-center mb-4">
+              <i class="fas ${ic} text-${col}-600 text-xl"></i>
+            </div>
+            <h3 class="font-semibold text-gray-900 mb-2">${t}</h3>
+            <p class="text-gray-500 text-sm leading-relaxed">${s}</p>
           </div>
-          <div class="text-2xl font-poppins font-bold text-gray-900 mb-1">${s.value}</div>
-          <div class="text-sm font-medium text-gray-600">${s.label}</div>
-          <div class="text-xs text-gray-400 mt-1">${s.sub}</div>
-        </div>`).join('')}
+        `).join('')}
       </div>
+    </div>
+  </section>
 
-      <div class="grid md:grid-cols-2 gap-6 mb-6">
-        <!-- Bookings Chart -->
-        <div class="card p-5">
-          <h3 class="font-bold text-gray-900 mb-4"><i class="fas fa-chart-pie mr-2 text-blue-600"></i>Booking Status</h3>
-          <canvas id="bookingChart" height="200"></canvas>
-        </div>
-        <!-- Revenue Chart -->
-        <div class="card p-5">
-          <h3 class="font-bold text-gray-900 mb-4"><i class="fas fa-chart-line mr-2 text-green-600"></i>Monthly Revenue</h3>
-          <canvas id="revenueChart" height="200"></canvas>
+  <!-- Pricing -->
+  <section id="pricing" class="py-16 bg-white">
+    <div class="max-w-screen-xl mx-auto px-4">
+      <div class="text-center mb-12">
+        <h2 class="text-3xl font-poppins font-bold text-gray-900 mb-3">Transparent Pricing</h2>
+        <div class="inline-flex items-center gap-2 bg-blue-50 text-blue-700 px-4 py-2 rounded-full text-sm font-medium">
+          <i class="fas fa-info-circle"></i> Platform charges only 10% commission — caretaker earns 90%
         </div>
       </div>
+      <div class="grid md:grid-cols-3 gap-8">
+        ${[
+          { name:'Basic Care',price:'₹1,999',dur:'/month',color:'blue',features:['5 bookings/month','Health log monitoring','Medicine reminders','1 doctor consultation','Email support']},
+          { name:'Premium Care',price:'₹4,999',dur:'/3 months',color:'green',featured:true,features:['Unlimited bookings','Priority smart matching','Advanced health analytics','GPS live tracking','5 video consultations','24/7 emergency support','Unlimited doctor consultations']},
+          { name:'Emergency',price:'₹999',dur:'/month',color:'red',features:['SOS alert system','5 emergency contacts','Nearest caretaker dispatch','Ambulance coordination','Fall detection','24/7 helpline']}
+        ].map(p => `
+          <div class="rounded-2xl border-2 ${p.featured ? 'border-green-500 shadow-lg shadow-green-100' : 'border-gray-200'} p-8 relative">
+            ${p.featured ? '<div class="absolute -top-3 left-1/2 -translate-x-1/2 bg-green-500 text-white text-xs font-bold px-4 py-1 rounded-full">MOST POPULAR</div>' : ''}
+            <h3 class="text-xl font-bold text-gray-900 mb-2">${p.name}</h3>
+            <div class="flex items-end gap-1 mb-6">
+              <span class="text-3xl font-poppins font-bold text-${p.color}-600">${p.price}</span>
+              <span class="text-gray-400 text-sm mb-1">${p.dur}</span>
+            </div>
+            <ul class="space-y-2 mb-8">
+              ${p.features.map(f => `<li class="flex items-center gap-2 text-sm text-gray-600"><i class="fas fa-check text-${p.color}-500 flex-shrink-0"></i>${f}</li>`).join('')}
+            </ul>
+            <button onclick="showPage('register')" class="w-full py-3 rounded-xl font-semibold transition ${p.featured ? 'bg-green-600 text-white hover:bg-green-700' : 'border-2 border-' + p.color + '-500 text-' + p.color + '-600 hover:bg-' + p.color + '-50'}">Get Started</button>
+          </div>
+        `).join('')}
+      </div>
+    </div>
+  </section>
 
-      <div class="grid md:grid-cols-2 gap-6">
-        <!-- Recent Activity -->
-        <div class="card p-5">
-          <h3 class="font-bold text-gray-900 mb-4"><i class="fas fa-activity mr-2 text-purple-600"></i>Recent Activity</h3>
-          <div class="space-y-3">
-            ${d.recentActivity.map(a=>`
-            <div class="flex items-start gap-3 p-3 rounded-xl bg-gray-50">
-              <div class="w-8 h-8 rounded-full flex items-center justify-center flex-shrink-0" style="background:#dbeafe;color:#1d4ed8">
-                <i class="fas fa-bell text-xs"></i>
+  <!-- Quick Login Demo -->
+  <section class="py-10 bg-gray-900 text-white">
+    <div class="max-w-screen-xl mx-auto px-4 text-center">
+      <h3 class="text-xl font-bold mb-2">Demo Access – Quick Login</h3>
+      <p class="text-gray-400 text-sm mb-6">Click any role to auto-fill credentials and explore the platform</p>
+      <div class="flex flex-wrap justify-center gap-3">
+        ${[
+          ['super_admin','Admin','admin@careconnect.in','admin123','fa-crown','yellow'],
+          ['family_member','Family','family@careconnect.in','family123','fa-users','blue'],
+          ['doctor','Doctor','doctor@careconnect.in','doctor123','fa-stethoscope','green'],
+          ['caretaker','Caretaker','caretaker@careconnect.in','care123','fa-user-nurse','purple'],
+          ['patient','Patient','patient@careconnect.in','patient123','fa-bed','red'],
+        ].map(([r,label,email,pw,ic,col]) => `
+          <button onclick="quickLogin('${email}','${pw}')" class="flex items-center gap-2 bg-${col}-600 hover:bg-${col}-700 text-white px-4 py-2.5 rounded-xl text-sm font-medium transition">
+            <i class="fas ${ic}"></i>${label}
+          </button>
+        `).join('')}
+      </div>
+    </div>
+  </section>
+
+  <footer class="bg-gray-900 text-gray-400 py-8 text-center text-sm border-t border-gray-800">
+    <p>© 2024 CareConnect — Elderly & Patient Care Platform | Mumbai, Thane, Navi Mumbai</p>
+    <p class="mt-1 text-gray-500">Platform fee: 10% on all caretaker bookings. Transparent & Fair.</p>
+  </footer>`;
+}
+
+async function quickLogin(email, pw) {
+  const res = await API.post('/auth/login', { email, password: pw });
+  if (res.success) {
+    State.token = res.data.token; State.user = res.data.user;
+    localStorage.setItem('cc_token', State.token);
+    localStorage.setItem('cc_user', JSON.stringify(State.user));
+    initAuthUI();
+    toast('Welcome, ' + State.user.name + '!', 'success');
+    routeToDashboard();
+  } else toast('Login failed', 'error');
+}
+window.quickLogin = quickLogin;
+
+// ─────────────────────────────────────────────────────────────
+// LOGIN PAGE
+// ─────────────────────────────────────────────────────────────
+function renderLogin(el) {
+  el.innerHTML = `
+  <div class="min-h-screen bg-gradient-to-br from-blue-50 to-indigo-100 flex items-center justify-center p-4">
+    <div class="w-full max-w-md">
+      <div class="bg-white rounded-2xl shadow-xl p-8">
+        <div class="text-center mb-8">
+          <div class="w-14 h-14 bg-gradient-to-br from-blue-600 to-indigo-700 rounded-2xl flex items-center justify-center mx-auto mb-4">
+            <i class="fas fa-heart-pulse text-white text-2xl"></i>
+          </div>
+          <h1 class="text-2xl font-poppins font-bold text-gray-900">Welcome Back</h1>
+          <p class="text-gray-500 text-sm mt-1">Sign in to CareConnect</p>
+        </div>
+        <form onsubmit="login(event)" class="space-y-4">
+          <div>
+            <label class="block text-sm font-medium text-gray-700 mb-1">Email Address</label>
+            <div class="relative">
+              <i class="fas fa-envelope absolute left-3 top-1/2 -translate-y-1/2 text-gray-400"></i>
+              <input id="login-email" type="email" placeholder="you@example.com" class="w-full pl-10 pr-4 py-3 border border-gray-200 rounded-xl focus:ring-2 focus:ring-blue-500 focus:border-transparent outline-none text-sm" required />
+            </div>
+          </div>
+          <div>
+            <label class="block text-sm font-medium text-gray-700 mb-1">Password</label>
+            <div class="relative">
+              <i class="fas fa-lock absolute left-3 top-1/2 -translate-y-1/2 text-gray-400"></i>
+              <input id="login-password" type="password" placeholder="••••••••" class="w-full pl-10 pr-4 py-3 border border-gray-200 rounded-xl focus:ring-2 focus:ring-blue-500 focus:border-transparent outline-none text-sm" required />
+            </div>
+          </div>
+          <div class="flex justify-end">
+            <button type="button" onclick="showPage('forgot')" class="text-sm text-blue-600 hover:text-blue-700">Forgot password?</button>
+          </div>
+          <button id="login-btn" type="submit" class="w-full bg-blue-600 hover:bg-blue-700 text-white font-bold py-3 rounded-xl transition flex items-center justify-center gap-2">
+            <i class="fas fa-sign-in-alt"></i> Login
+          </button>
+        </form>
+        <div class="mt-6 pt-6 border-t border-gray-100">
+          <p class="text-center text-sm text-gray-500 mb-4">Quick Demo Access</p>
+          <div class="grid grid-cols-3 gap-2">
+            ${[['Admin','admin@careconnect.in','admin123','yellow'],['Family','family@careconnect.in','family123','blue'],['Doctor','doctor@careconnect.in','doctor123','green'],['Caretaker','caretaker@careconnect.in','care123','purple'],['Patient','patient@careconnect.in','patient123','red']].map(([l,e,p,c]) => `
+              <button onclick="document.getElementById('login-email').value='${e}';document.getElementById('login-password').value='${p}'" class="text-xs bg-${c}-50 hover:bg-${c}-100 text-${c}-700 border border-${c}-200 rounded-lg py-2 px-2 transition">${l}</button>
+            `).join('')}
+          </div>
+        </div>
+        <p class="text-center text-sm text-gray-500 mt-6">New user? <button onclick="showPage('register')" class="text-blue-600 font-semibold hover:underline">Register here</button></p>
+      </div>
+    </div>
+  </div>`;
+}
+
+// ─────────────────────────────────────────────────────────────
+// REGISTER PAGE
+// ─────────────────────────────────────────────────────────────
+function renderRegister(el) {
+  el.innerHTML = `
+  <div class="min-h-screen bg-gradient-to-br from-blue-50 to-indigo-100 flex items-center justify-center p-4 py-8">
+    <div class="w-full max-w-lg">
+      <div class="bg-white rounded-2xl shadow-xl p-8">
+        <div class="text-center mb-6">
+          <h1 class="text-2xl font-poppins font-bold text-gray-900">Create Account</h1>
+          <p class="text-gray-500 text-sm mt-1">Join CareConnect today</p>
+        </div>
+        <form onsubmit="register(event)" class="space-y-4">
+          <div class="grid grid-cols-2 gap-4">
+            <div class="col-span-2 sm:col-span-1">
+              <label class="block text-sm font-medium text-gray-700 mb-1">Full Name *</label>
+              <input id="reg-name" type="text" placeholder="Priya Mehta" class="w-full px-4 py-2.5 border border-gray-200 rounded-xl focus:ring-2 focus:ring-blue-500 outline-none text-sm" required />
+            </div>
+            <div class="col-span-2 sm:col-span-1">
+              <label class="block text-sm font-medium text-gray-700 mb-1">Phone *</label>
+              <input id="reg-phone" type="tel" placeholder="9876543210" class="w-full px-4 py-2.5 border border-gray-200 rounded-xl focus:ring-2 focus:ring-blue-500 outline-none text-sm" required />
+            </div>
+          </div>
+          <div>
+            <label class="block text-sm font-medium text-gray-700 mb-1">Email *</label>
+            <input id="reg-email" type="email" placeholder="you@example.com" class="w-full px-4 py-2.5 border border-gray-200 rounded-xl focus:ring-2 focus:ring-blue-500 outline-none text-sm" required />
+          </div>
+          <div>
+            <label class="block text-sm font-medium text-gray-700 mb-1">Password *</label>
+            <input id="reg-password" type="password" placeholder="Minimum 6 characters" class="w-full px-4 py-2.5 border border-gray-200 rounded-xl focus:ring-2 focus:ring-blue-500 outline-none text-sm" required minlength="6" />
+          </div>
+          <div>
+            <label class="block text-sm font-medium text-gray-700 mb-1">Role *</label>
+            <select id="reg-role" class="w-full px-4 py-2.5 border border-gray-200 rounded-xl focus:ring-2 focus:ring-blue-500 outline-none text-sm bg-white" onchange="toggleGenderField()" required>
+              <option value="">Select your role</option>
+              <option value="family_member">Family Member (Relative)</option>
+              <option value="caretaker">Caretaker (Aaya)</option>
+              <option value="doctor">Doctor</option>
+              <option value="patient">Patient</option>
+            </select>
+          </div>
+          <div id="gender-field" class="hidden">
+            <label class="block text-sm font-medium text-gray-700 mb-1">Caretaker Category *</label>
+            <select id="reg-gender" class="w-full px-4 py-2.5 border border-gray-200 rounded-xl focus:ring-2 focus:ring-blue-500 outline-none text-sm bg-white">
+              <option value="female">👩 Lady Caretaker</option>
+              <option value="male">👨 Gentleman Caretaker</option>
+            </select>
+          </div>
+          <div class="grid grid-cols-2 gap-4">
+            <div>
+              <label class="block text-sm font-medium text-gray-700 mb-1">City *</label>
+              <select id="reg-city" class="w-full px-4 py-2.5 border border-gray-200 rounded-xl focus:ring-2 focus:ring-blue-500 outline-none text-sm bg-white">
+                <option>Mumbai</option><option>Thane</option><option>Navi Mumbai</option><option>Pune</option>
+              </select>
+            </div>
+            <div>
+              <label class="block text-sm font-medium text-gray-700 mb-1">Area</label>
+              <input id="reg-area" type="text" placeholder="Bandra, Andheri…" class="w-full px-4 py-2.5 border border-gray-200 rounded-xl focus:ring-2 focus:ring-blue-500 outline-none text-sm" />
+            </div>
+          </div>
+          <button id="reg-btn" type="submit" class="w-full bg-blue-600 hover:bg-blue-700 text-white font-bold py-3 rounded-xl transition flex items-center justify-center gap-2">
+            <i class="fas fa-user-plus"></i> Register
+          </button>
+        </form>
+        <p class="text-center text-sm text-gray-500 mt-4">Already registered? <button onclick="showPage('login')" class="text-blue-600 font-semibold hover:underline">Login</button></p>
+      </div>
+    </div>
+  </div>`;
+}
+
+function toggleGenderField() {
+  const role = document.getElementById('reg-role').value;
+  document.getElementById('gender-field').classList.toggle('hidden', role !== 'caretaker');
+}
+window.toggleGenderField = toggleGenderField;
+
+// ─────────────────────────────────────────────────────────────
+// FORGOT / RESET / OTP PAGES
+// ─────────────────────────────────────────────────────────────
+function renderForgotPassword(el) {
+  el.innerHTML = `
+  <div class="min-h-screen bg-gradient-to-br from-blue-50 to-indigo-100 flex items-center justify-center p-4">
+    <div class="w-full max-w-md">
+      <div class="bg-white rounded-2xl shadow-xl p-8">
+        <button onclick="showPage('login')" class="text-gray-400 hover:text-gray-600 mb-6 flex items-center gap-2 text-sm"><i class="fas fa-arrow-left"></i> Back to Login</button>
+        <div class="text-center mb-8">
+          <div class="w-14 h-14 bg-orange-100 rounded-2xl flex items-center justify-center mx-auto mb-4"><i class="fas fa-key text-orange-500 text-2xl"></i></div>
+          <h1 class="text-2xl font-poppins font-bold text-gray-900">Forgot Password?</h1>
+          <p class="text-gray-500 text-sm mt-2">Enter your email to receive a reset OTP</p>
+        </div>
+        <form onsubmit="forgotPassword(event)" class="space-y-4">
+          <input id="forgot-email" type="email" placeholder="your@email.com" class="w-full px-4 py-3 border border-gray-200 rounded-xl focus:ring-2 focus:ring-blue-500 outline-none text-sm" required />
+          <button type="submit" class="w-full bg-orange-500 hover:bg-orange-600 text-white font-bold py-3 rounded-xl transition"><i class="fas fa-paper-plane mr-2"></i>Send OTP</button>
+        </form>
+        <p class="text-center text-sm text-gray-400 mt-4">Contact admin at admin@careconnect.in for account issues</p>
+      </div>
+    </div>
+  </div>`;
+}
+
+function renderResetPassword(el, params) {
+  el.innerHTML = `
+  <div class="min-h-screen bg-gradient-to-br from-blue-50 to-indigo-100 flex items-center justify-center p-4">
+    <div class="w-full max-w-md">
+      <div class="bg-white rounded-2xl shadow-xl p-8">
+        <div class="text-center mb-6">
+          <div class="w-14 h-14 bg-green-100 rounded-2xl flex items-center justify-center mx-auto mb-4"><i class="fas fa-lock-open text-green-500 text-2xl"></i></div>
+          <h1 class="text-2xl font-poppins font-bold text-gray-900">Reset Password</h1>
+        </div>
+        <form onsubmit="resetPassword(event)" class="space-y-4">
+          <div>
+            <label class="block text-sm font-medium text-gray-700 mb-1">Email</label>
+            <input id="reset-email" type="email" value="${params?.email || ''}" class="w-full px-4 py-3 border border-gray-200 rounded-xl outline-none text-sm" required />
+          </div>
+          <div>
+            <label class="block text-sm font-medium text-gray-700 mb-1">OTP (6 digits)</label>
+            <input id="reset-otp" type="text" placeholder="123456" maxlength="6" class="w-full px-4 py-3 border border-gray-200 rounded-xl focus:ring-2 focus:ring-blue-500 outline-none text-sm" required />
+          </div>
+          <div>
+            <label class="block text-sm font-medium text-gray-700 mb-1">New Password</label>
+            <input id="reset-password" type="password" placeholder="Minimum 6 characters" class="w-full px-4 py-3 border border-gray-200 rounded-xl focus:ring-2 focus:ring-blue-500 outline-none text-sm" required minlength="6" />
+          </div>
+          <button type="submit" class="w-full bg-green-600 hover:bg-green-700 text-white font-bold py-3 rounded-xl transition"><i class="fas fa-check mr-2"></i>Reset Password</button>
+        </form>
+        <p class="text-center mt-4"><button onclick="showPage('forgot')" class="text-sm text-blue-600 hover:underline">Resend OTP</button></p>
+      </div>
+    </div>
+  </div>`;
+}
+
+function renderOTPVerify(el) {
+  el.innerHTML = `
+  <div class="min-h-screen bg-gradient-to-br from-blue-50 to-indigo-100 flex items-center justify-center p-4">
+    <div class="w-full max-w-md">
+      <div class="bg-white rounded-2xl shadow-xl p-8 text-center">
+        <div class="w-14 h-14 bg-blue-100 rounded-2xl flex items-center justify-center mx-auto mb-4"><i class="fas fa-mobile-alt text-blue-500 text-2xl"></i></div>
+        <h1 class="text-2xl font-poppins font-bold text-gray-900 mb-2">Verify OTP</h1>
+        <p class="text-gray-500 text-sm mb-8">Enter the OTP sent to your phone/email</p>
+        <form onsubmit="verifyOTP(event)" class="space-y-4">
+          <input id="otp-input" type="text" placeholder="Enter 6-digit OTP" maxlength="6" class="w-full text-center text-2xl tracking-widest px-4 py-3 border-2 border-gray-200 rounded-xl focus:ring-2 focus:ring-blue-500 outline-none" required />
+          <button type="submit" class="w-full bg-blue-600 hover:bg-blue-700 text-white font-bold py-3 rounded-xl transition"><i class="fas fa-check mr-2"></i>Verify</button>
+        </form>
+        <button onclick="routeToDashboard()" class="mt-4 text-sm text-gray-400 hover:text-gray-600">Skip for now (Demo)</button>
+      </div>
+    </div>
+  </div>`;
+}
+window.routeToDashboard = routeToDashboard;
+
+// ─────────────────────────────────────────────────────────────
+// FAMILY DASHBOARD
+// ─────────────────────────────────────────────────────────────
+async function renderDashboard(el) {
+  const [bookRes, healthRes, notifRes] = await Promise.all([
+    API.get('/bookings?familyMemberId=' + State.user?.id),
+    API.get('/health?patientId=p001&limit=3'),
+    API.get('/notifications?userId=' + State.user?.id)
+  ]);
+  const myBookings = bookRes.data || [];
+  const recentHealth = healthRes.data || [];
+  const unreadNotifs = (notifRes.data || []).filter(n => !n.isRead);
+
+  el.innerHTML = `
+  <div class="max-w-screen-xl mx-auto px-4 py-6">
+    <div class="flex gap-6">
+      ${sidebar(familyLinks())}
+      <div class="flex-1 min-w-0">
+        ${mobileNav(familyLinks())}
+        <!-- Welcome -->
+        <div class="bg-gradient-to-r from-blue-600 to-indigo-700 text-white rounded-2xl p-6 mb-6">
+          <div class="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
+            <div>
+              <h2 class="text-2xl font-poppins font-bold">Hello, ${State.user?.name?.split(' ')[0]}! 👋</h2>
+              <p class="text-blue-200 mt-1">Manage your family's care with ease</p>
+            </div>
+            <div class="flex gap-3">
+              <button onclick="showPage('new-booking')" class="bg-white text-blue-700 font-bold px-4 py-2 rounded-xl text-sm hover:bg-blue-50 transition flex items-center gap-2">
+                <i class="fas fa-plus"></i> Book Caretaker
+              </button>
+              <button onclick="triggerEmergency()" class="bg-red-500 hover:bg-red-600 text-white font-bold px-4 py-2 rounded-xl text-sm flex items-center gap-2 transition">
+                <i class="fas fa-exclamation-triangle"></i> SOS
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <!-- Stats -->
+        <div class="grid grid-cols-2 lg:grid-cols-4 gap-4 mb-6">
+          ${[
+            ['fa-calendar-check','blue','Active Bookings', myBookings.filter(b=>['pending','accepted','ongoing'].includes(b.status)).length],
+            ['fa-heartbeat','green','Health Logs Today', recentHealth.length > 0 ? 'Recorded' : 'Pending'],
+            ['fa-bell','orange','Notifications', unreadNotifs.length + ' unread'],
+            ['fa-exclamation-triangle','red','Emergencies', '0 Active']
+          ].map(([ic,col,label,val]) => `
+            <div class="bg-white rounded-2xl p-5 shadow-sm border border-gray-100">
+              <div class="w-10 h-10 bg-${col}-100 rounded-xl flex items-center justify-center mb-3">
+                <i class="fas ${ic} text-${col}-600"></i>
               </div>
-              <div>
-                <div class="text-sm font-medium text-gray-800">${a.message}</div>
-                <div class="text-xs text-gray-400">${a.time}</div>
+              <div class="text-2xl font-bold text-gray-900">${val}</div>
+              <div class="text-sm text-gray-500 mt-1">${label}</div>
+            </div>
+          `).join('')}
+        </div>
+
+        <!-- Bookings & Health split -->
+        <div class="grid lg:grid-cols-2 gap-6 mb-6">
+          <!-- Recent Bookings -->
+          <div class="bg-white rounded-2xl p-6 shadow-sm border border-gray-100">
+            <div class="flex items-center justify-between mb-4">
+              <h3 class="font-bold text-gray-900">Recent Bookings</h3>
+              <button onclick="showPage('bookings')" class="text-sm text-blue-600 hover:underline">View all</button>
+            </div>
+            ${myBookings.length ? myBookings.slice(0, 3).map(b => `
+              <div class="flex items-center justify-between py-3 border-b border-gray-100 last:border-0">
+                <div>
+                  <div class="font-medium text-gray-900 text-sm">${b.caretakerName}</div>
+                  <div class="text-xs text-gray-500">${bookingCategoryLabel(b.bookingCategory)} • ${fmtDate(b.startDate)}</div>
+                </div>
+                <div class="text-right">
+                  ${badge(b.status)}
+                  <div class="text-xs font-semibold text-gray-700 mt-1">${rupee(b.totalAmount)}</div>
+                </div>
               </div>
-            </div>`).join('')}
+            `).join('') : '<p class="text-gray-400 text-sm text-center py-4">No bookings yet. <button onclick="showPage(\'new-booking\')" class="text-blue-600 hover:underline">Book now</button></p>'}
+          </div>
+
+          <!-- Recent Health -->
+          <div class="bg-white rounded-2xl p-6 shadow-sm border border-gray-100">
+            <div class="flex items-center justify-between mb-4">
+              <h3 class="font-bold text-gray-900">Latest Health Reading</h3>
+              <button onclick="showPage('health-logs')" class="text-sm text-blue-600 hover:underline">View all</button>
+            </div>
+            ${recentHealth.length ? (() => {
+              const h = recentHealth[0];
+              return `
+                <div class="text-xs text-gray-500 mb-4">${fmtDate(h.date)} – ${h.notes}</div>
+                <div class="grid grid-cols-3 gap-3">
+                  ${[['fa-heart','red','BP',h.bp],['fa-tint','orange','Sugar',h.sugar+' mg/dL'],['fa-heartbeat','blue','Pulse',h.pulse+' bpm']].map(([ic,col,l,v]) => `
+                    <div class="bg-${col}-50 rounded-xl p-3 text-center">
+                      <i class="fas ${ic} text-${col}-500 mb-1"></i>
+                      <div class="font-bold text-gray-900 text-sm">${v}</div>
+                      <div class="text-xs text-gray-500">${l}</div>
+                    </div>
+                  `).join('')}
+                </div>`;
+            })() : '<p class="text-gray-400 text-sm text-center py-4">No health logs yet</p>'}
           </div>
         </div>
 
         <!-- Quick Actions -->
-        <div class="card p-5">
-          <h3 class="font-bold text-gray-900 mb-4"><i class="fas fa-bolt mr-2 text-yellow-500"></i>Quick Actions</h3>
-          <div class="grid grid-cols-2 gap-3">
+        <div class="bg-white rounded-2xl p-6 shadow-sm border border-gray-100">
+          <h3 class="font-bold text-gray-900 mb-4">Quick Actions</h3>
+          <div class="grid grid-cols-2 sm:grid-cols-4 gap-4">
             ${[
-              {icon:'fa-id-card',color:'#0891b2',label:'Review KYC',page:'admin-kyc'},
-              {icon:'fa-user-doctor',color:'#7c3aed',label:'Approve Doctors',page:'admin-doctors'},
-              {icon:'fa-users',color:'#2563eb',label:'Manage Users',page:'admin-users'},
-              {icon:'fa-chart-bar',color:'#16a34a',label:'Analytics',page:'admin-analytics'},
-              {icon:'fa-map-marked-alt',color:'#f97316',label:'Live Map',page:'map-view'},
-              {icon:'fa-exclamation-triangle',color:'#dc2626',label:'Emergencies',page:'emergency'},
-            ].map(a=>`
-            <button onclick="showPage('${a.page}')" class="p-4 rounded-xl border-2 border-gray-100 hover:border-blue-200 hover:bg-blue-50 transition text-left">
-              <i class="fas ${a.icon} mb-2 text-lg" style="color:${a.color}"></i>
-              <div class="text-sm font-semibold text-gray-700">${a.label}</div>
-            </button>`).join('')}
+              ['fa-user-nurse','blue','Find Caretaker','caretakers-list'],
+              ['fa-stethoscope','green','Book Doctor','doctors-list'],
+              ['fa-pills','purple','Medicine Reminder','medicines'],
+              ['fa-map-marked-alt','orange','Live Map','map-view']
+            ].map(([ic,col,l,p]) => `
+              <button onclick="showPage('${p}')" class="flex flex-col items-center gap-2 p-4 bg-${col}-50 hover:bg-${col}-100 rounded-xl transition">
+                <i class="fas ${ic} text-${col}-600 text-xl"></i>
+                <span class="text-sm font-medium text-gray-700">${l}</span>
+              </button>
+            `).join('')}
           </div>
         </div>
       </div>
     </div>
   </div>`;
-
-  // Draw charts
-  setTimeout(() => {
-    drawPieChart('bookingChart', ['Pending','Ongoing','Completed','Cancelled'],
-      [d.bookings.pending, d.bookings.ongoing, d.bookings.completed, d.bookings.cancelled],
-      ['#f97316','#3b82f6','#16a34a','#ef4444']);
-    drawBarChart('revenueChart', ['Jan','Feb','Mar','Apr'],
-      [18000, 25000, 32000, d.revenue.thisMonth], '#2563eb');
-  }, 100);
 }
 
-function adminSidebar(active) {
-  const links = [
-    {id:'dashboard',icon:'fa-gauge',label:'Dashboard',page:'admin-dashboard'},
-    {id:'users',icon:'fa-users',label:'Users',page:'admin-users'},
-    {id:'kyc',icon:'fa-id-card',label:'KYC Verification',page:'admin-kyc'},
-    {id:'doctors',icon:'fa-user-doctor',label:'Doctor Approvals',page:'admin-doctors'},
-    {id:'bookings',icon:'fa-calendar-check',label:'Bookings',page:'bookings'},
-    {id:'payments',icon:'fa-credit-card',label:'Payments',page:'payments'},
-    {id:'analytics',icon:'fa-chart-bar',label:'Analytics',page:'admin-analytics'},
-    {id:'emergency',icon:'fa-exclamation-triangle',label:'Emergencies',page:'emergency'},
-    {id:'map',icon:'fa-map-marked-alt',label:'Live Map',page:'map-view'},
-    {id:'reviews',icon:'fa-star',label:'Reviews',page:'reviews'},
+// ─────────────────────────────────────────────────────────────
+// DOCTOR DASHBOARD
+// ─────────────────────────────────────────────────────────────
+async function renderDoctorDashboard(el) {
+  const [healthRes, patientRes] = await Promise.all([
+    API.get('/health?doctorId=' + State.user?.id + '&limit=5'),
+    API.get('/patients?doctorId=' + State.user?.id)
+  ]);
+  const logs = healthRes.data || [];
+  const doctorLinks = [
+    { page: 'doctor-dashboard', icon: 'fa-home', label: 'Dashboard' },
+    { page: 'health-logs', icon: 'fa-heartbeat', label: 'Patient Health' },
+    { page: 'caretakers-list', icon: 'fa-user-nurse', label: 'Caretakers' },
+    { page: 'reviews', icon: 'fa-star', label: 'My Reviews' },
+    { page: 'profile', icon: 'fa-user', label: 'My Profile' },
   ];
-  return `
-  <div class="sidebar">
-    <div class="pt-4 pb-2">
-      <div class="px-5 mb-4">
-        <div class="flex items-center gap-3 p-3 rounded-xl bg-white/10">
-          <div class="w-10 h-10 rounded-full bg-white/20 flex items-center justify-center text-white font-bold">${State.user?.name?.[0]||'A'}</div>
-          <div><div class="text-sm font-bold text-white">${State.user?.name||'Admin'}</div><div class="text-xs text-blue-200">Super Admin</div></div>
+
+  el.innerHTML = `
+  <div class="max-w-screen-xl mx-auto px-4 py-6">
+    <div class="flex gap-6">
+      ${sidebar(doctorLinks)}
+      <div class="flex-1 min-w-0">
+        ${mobileNav(doctorLinks)}
+        <div class="bg-gradient-to-r from-green-600 to-teal-700 text-white rounded-2xl p-6 mb-6">
+          <h2 class="text-2xl font-poppins font-bold">Dr. ${State.user?.name?.split(' ').slice(-1)[0]} Dashboard</h2>
+          <p class="text-green-200 mt-1">Patient care & health monitoring overview</p>
+        </div>
+        <div class="grid grid-cols-2 lg:grid-cols-4 gap-4 mb-6">
+          ${[['fa-users','green','Patients Assigned','2'],['fa-heartbeat','blue','Health Records',logs.length],['fa-star','yellow','Rating','4.9 ★'],['fa-video','purple','Consultations','12 this month']].map(([ic,col,l,v]) => `
+            <div class="bg-white rounded-2xl p-5 shadow-sm border border-gray-100">
+              <div class="w-10 h-10 bg-${col}-100 rounded-xl flex items-center justify-center mb-3"><i class="fas ${ic} text-${col}-600"></i></div>
+              <div class="text-2xl font-bold text-gray-900">${v}</div>
+              <div class="text-sm text-gray-500 mt-1">${l}</div>
+            </div>
+          `).join('')}
+        </div>
+        <div class="bg-white rounded-2xl p-6 shadow-sm border border-gray-100">
+          <h3 class="font-bold text-gray-900 mb-4">Recent Patient Health Logs</h3>
+          <div class="overflow-x-auto">
+            <table class="w-full text-sm">
+              <thead><tr class="border-b border-gray-100">${['Date','Patient','BP','Sugar','Pulse','O₂ Sat','Status'].map(h=>`<th class="text-left py-2 px-3 text-gray-500 font-medium text-xs">${h}</th>`).join('')}</tr></thead>
+              <tbody>${logs.length ? logs.map(h => `
+                <tr class="border-b border-gray-50 hover:bg-gray-50">
+                  <td class="py-2.5 px-3 text-gray-600">${fmtDate(h.date)}</td>
+                  <td class="py-2.5 px-3 font-medium text-gray-900">${h.patientId === 'p001' ? 'Ramesh Kumar' : 'Kamla Devi'}</td>
+                  <td class="py-2.5 px-3">${h.bp}</td>
+                  <td class="py-2.5 px-3">${h.sugar} mg/dL</td>
+                  <td class="py-2.5 px-3">${h.pulse} bpm</td>
+                  <td class="py-2.5 px-3">${h.oxygenSaturation || '—'}%</td>
+                  <td class="py-2.5 px-3"><span class="px-2 py-0.5 rounded-full text-xs bg-green-100 text-green-700">Normal</span></td>
+                </tr>`).join('') : '<tr><td colspan="7" class="py-6 text-center text-gray-400">No health logs</td></tr>'}
+              </tbody>
+            </table>
+          </div>
         </div>
       </div>
-      <div class="sidebar-section">Main Menu</div>
-      ${links.map(l=>`
-      <a onclick="showPage('${l.page}')" class="sidebar-link ${active===l.id?'active':''}">
-        <i class="fas ${l.icon}"></i>${l.label}
-      </a>`).join('')}
-      <div class="sidebar-section mt-4">Account</div>
-      <a onclick="logout()" class="sidebar-link" style="color:rgba(255,100,100,.8)"><i class="fas fa-sign-out-alt"></i>Logout</a>
     </div>
   </div>`;
 }
 
-// ── FAMILY DASHBOARD ─────────────────────────────────────────
-async function renderFamilyDashboard() {
-  const res = await API.get('/dashboard/family/' + State.user.id);
-  const d = res.data;
-  document.getElementById('page-content').innerHTML = `
-  <div class="dashboard-layout page">
-    ${roleSidebar('family_member','home')}
-    <div class="dashboard-content">
-      <div class="flex flex-wrap items-center justify-between mb-6 gap-3">
-        <div>
-          <h1 class="text-2xl font-poppins font-bold text-gray-900">Family Dashboard</h1>
-          <p class="text-gray-500 text-sm mt-1">Welcome back, ${State.user.name}</p>
-        </div>
-        <button onclick="triggerEmergency()" class="btn btn-danger btn-lg animate-pulse-slow">
-          <i class="fas fa-exclamation-triangle"></i> SOS Emergency
-        </button>
-      </div>
+// ─────────────────────────────────────────────────────────────
+// CARETAKER DASHBOARD
+// ─────────────────────────────────────────────────────────────
+async function renderCaretakerDashboard(el) {
+  const bookRes = await API.get('/bookings?caretakerId=' + State.user?.id);
+  const myBookings = bookRes.data || [];
+  const user = State.user;
 
-      <!-- Summary Cards -->
-      <div class="stats-grid mb-6">
-        ${[
-          {icon:'fa-calendar-check',color:'#2563eb',bg:'#eff6ff',label:'Active Bookings',value:d.summary.activeBookings},
-          {icon:'fa-clock',color:'#f97316',bg:'#fff7ed',label:'Pending Requests',value:d.summary.pendingBookings},
-          {icon:'fa-indian-rupee-sign',color:'#16a34a',bg:'#f0fdf4',label:'Total Spent',value:fmtCurrency(d.summary.totalSpent)},
-          {icon:'fa-bell',color:'#7c3aed',bg:'#faf5ff',label:'Unread Alerts',value:d.summary.unreadNotifications},
-        ].map(s=>`
-        <div class="card-stat">
-          <div class="stat-icon mb-3" style="background:${s.bg};color:${s.color}"><i class="fas ${s.icon}"></i></div>
-          <div class="text-2xl font-bold text-gray-900">${s.value}</div>
-          <div class="text-sm text-gray-500 mt-1">${s.label}</div>
-        </div>`).join('')}
-      </div>
+  const ctLinks = [
+    { page: 'caretaker-dashboard', icon: 'fa-home', label: 'Dashboard' },
+    { page: 'bookings', icon: 'fa-calendar-check', label: 'My Bookings' },
+    { page: 'health-logs', icon: 'fa-heartbeat', label: 'Health Logs' },
+    { page: 'profile', icon: 'fa-user', label: 'My Profile' },
+    { page: 'reviews', icon: 'fa-star', label: 'My Reviews' },
+  ];
 
-      <!-- Patients Health -->
-      ${d.patients.length ? `
-      <div class="card p-5 mb-6">
-        <div class="flex items-center justify-between mb-4">
-          <h3 class="font-bold text-gray-900"><i class="fas fa-heart-pulse mr-2 text-red-500"></i>Patient Health Status</h3>
-          <button onclick="showPage('health-logs')" class="btn btn-outline btn-sm">View All Logs</button>
-        </div>
-        <div class="grid md:grid-cols-2 gap-4">
-          ${d.patients.map(({patient:p, latestLog:l})=>`
-          <div class="p-4 rounded-xl border border-gray-100 bg-gray-50">
-            <div class="flex items-center justify-between mb-3">
-              <div>
-                <div class="font-semibold text-gray-900">${p.name}</div>
-                <div class="text-xs text-gray-500">${p.age} yrs • ${p.gender} • ${p.bloodGroup}</div>
-              </div>
-              <div class="w-10 h-10 bg-blue-100 rounded-full flex items-center justify-center"><i class="fas fa-user text-blue-600"></i></div>
-            </div>
-            ${l ? `
-            <div class="grid grid-cols-3 gap-2 mt-2">
-              <div class="vital-card ${getVitalClass('bp',l.bp)}">
-                <div class="vital-icon">🩸</div>
-                <div class="vital-value text-base">${l.bp}</div>
-                <div class="vital-label">BP</div>
-              </div>
-              <div class="vital-card ${getVitalClass('sugar',l.sugar)}">
-                <div class="vital-icon">🧪</div>
-                <div class="vital-value text-base">${l.sugar}</div>
-                <div class="vital-label">Sugar</div>
-              </div>
-              <div class="vital-card ${getVitalClass('pulse',l.pulse)}">
-                <div class="vital-icon">💓</div>
-                <div class="vital-value text-base">${l.pulse}</div>
-                <div class="vital-label">Pulse</div>
-              </div>
-            </div>
-            <div class="text-xs text-gray-400 mt-2">Last updated: ${l.date}</div>` : '<div class="text-xs text-gray-400">No logs yet</div>'}
-          </div>`).join('')}
-        </div>
-      </div>` : ''}
+  // Earnings calculation
+  const paidBookings = myBookings.filter(b => b.isPaid);
+  const totalGross = paidBookings.reduce((s, b) => s + b.totalAmount, 0);
+  const totalCommission = paidBookings.reduce((s, b) => s + b.commissionAmount, 0);
+  const totalNet = paidBookings.reduce((s, b) => s + b.caretakerEarnings, 0);
 
-      <!-- Recent Bookings & Quick Actions -->
-      <div class="grid md:grid-cols-2 gap-6">
-        <div class="card p-5">
-          <div class="flex items-center justify-between mb-4">
-            <h3 class="font-bold text-gray-900"><i class="fas fa-calendar mr-2 text-blue-600"></i>Recent Bookings</h3>
-            <button onclick="showPage('bookings')" class="btn btn-outline btn-sm">View All</button>
-          </div>
-          ${d.recentBookings.length ? d.recentBookings.map(b=>`
-          <div class="flex items-center justify-between p-3 rounded-xl bg-gray-50 mb-2">
+  el.innerHTML = `
+  <div class="max-w-screen-xl mx-auto px-4 py-6">
+    <div class="flex gap-6">
+      ${sidebar(ctLinks)}
+      <div class="flex-1 min-w-0">
+        ${mobileNav(ctLinks)}
+        <div class="bg-gradient-to-r from-purple-600 to-pink-600 text-white rounded-2xl p-6 mb-6">
+          <div class="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
             <div>
-              <div class="font-semibold text-sm text-gray-800">${b.caretakerName}</div>
-              <div class="text-xs text-gray-500">${b.type} • ${b.startDate}</div>
+              <h2 class="text-2xl font-poppins font-bold">Welcome, ${user?.name?.split(' ')[0]}!</h2>
+              <p class="text-purple-200 mt-1">${user?.gender === 'female' ? '👩 Lady Caretaker' : '👨 Gentleman Caretaker'} · ${user?.area || 'Mumbai'}</p>
             </div>
-            <div class="text-right">
-              ${badge(b.status)}
-              <div class="text-xs font-bold text-gray-700 mt-1">${fmtCurrency(b.totalAmount)}</div>
-            </div>
-          </div>`).join('') : '<div class="text-sm text-gray-400 text-center py-4">No bookings yet</div>'}
+            <button onclick="toggleAvailability()" class="bg-white text-purple-700 font-bold px-4 py-2 rounded-xl text-sm hover:bg-purple-50 transition">
+              <i class="fas fa-toggle-on mr-1"></i> Toggle Availability
+            </button>
+          </div>
         </div>
 
-        <div class="card p-5">
-          <h3 class="font-bold text-gray-900 mb-4"><i class="fas fa-bolt mr-2 text-yellow-500"></i>Quick Actions</h3>
-          <div class="grid grid-cols-2 gap-3">
-            ${[
-              {icon:'fa-search',color:'#2563eb',label:'Find Caretaker',page:'caretakers-list'},
-              {icon:'fa-user-doctor',color:'#7c3aed',label:'Book Doctor',page:'doctors-list'},
-              {icon:'fa-heart-pulse',color:'#ef4444',label:'Health Logs',page:'health-logs'},
-              {icon:'fa-pills',color:'#0891b2',label:'Medicines',page:'medicines'},
-              {icon:'fa-calendar-check',color:'#16a34a',label:'My Bookings',page:'bookings'},
-              {icon:'fa-map-marker-alt',color:'#f97316',label:'Track Caretaker',page:'map-view'},
-            ].map(a=>`
-            <button onclick="showPage('${a.page}')" class="p-4 rounded-xl border-2 border-gray-100 hover:border-blue-200 hover:bg-blue-50 transition text-left">
-              <i class="fas ${a.icon} mb-2 text-xl" style="color:${a.color}"></i>
-              <div class="text-xs font-semibold text-gray-700">${a.label}</div>
-            </button>`).join('')}
+        <!-- Earnings breakdown -->
+        <div class="bg-white rounded-2xl p-6 shadow-sm border border-gray-100 mb-6">
+          <h3 class="font-bold text-gray-900 mb-4">💰 Earnings Breakdown (10% Platform Fee)</h3>
+          <div class="grid grid-cols-3 gap-4">
+            <div class="bg-gray-50 rounded-xl p-4 text-center">
+              <div class="text-xl font-bold text-gray-800">${rupee(totalGross)}</div>
+              <div class="text-xs text-gray-500 mt-1">Total Billed to Family</div>
+            </div>
+            <div class="bg-red-50 rounded-xl p-4 text-center">
+              <div class="text-xl font-bold text-red-600">-${rupee(totalCommission)}</div>
+              <div class="text-xs text-gray-500 mt-1">Platform Commission (10%)</div>
+            </div>
+            <div class="bg-green-50 rounded-xl p-4 text-center">
+              <div class="text-xl font-bold text-green-600">${rupee(totalNet)}</div>
+              <div class="text-xs text-gray-500 mt-1">Your Net Earnings (90%)</div>
+            </div>
+          </div>
+        </div>
+
+        <div class="grid grid-cols-2 lg:grid-cols-4 gap-4 mb-6">
+          ${[
+            ['fa-calendar-check','blue','Active',myBookings.filter(b=>['accepted','ongoing'].includes(b.status)).length],
+            ['fa-hourglass-half','yellow','Pending',myBookings.filter(b=>b.status==='pending').length],
+            ['fa-check-circle','green','Completed',myBookings.filter(b=>b.status==='completed').length],
+            ['fa-star','orange','Rating','★ 4.8']
+          ].map(([ic,col,l,v]) => `
+            <div class="bg-white rounded-2xl p-5 shadow-sm border border-gray-100">
+              <div class="w-10 h-10 bg-${col}-100 rounded-xl flex items-center justify-center mb-3"><i class="fas ${ic} text-${col}-600"></i></div>
+              <div class="text-2xl font-bold text-gray-900">${v}</div>
+              <div class="text-sm text-gray-500 mt-1">${l}</div>
+            </div>
+          `).join('')}
+        </div>
+
+        <div class="bg-white rounded-2xl p-6 shadow-sm border border-gray-100">
+          <h3 class="font-bold text-gray-900 mb-4">Recent Bookings</h3>
+          <div class="space-y-3">
+            ${myBookings.slice(0, 4).map(b => `
+              <div class="flex items-center justify-between p-4 bg-gray-50 rounded-xl">
+                <div>
+                  <div class="font-medium text-gray-900 text-sm">${b.patientName || 'Patient'}</div>
+                  <div class="text-xs text-gray-500">${bookingCategoryLabel(b.bookingCategory)} · ${fmtDate(b.startDate)}</div>
+                </div>
+                <div class="text-right">
+                  ${badge(b.status)}
+                  <div class="text-xs text-green-600 font-semibold mt-1">Net: ${rupee(b.caretakerEarnings)}</div>
+                </div>
+              </div>
+            `).join('') || '<p class="text-gray-400 text-sm text-center py-4">No bookings yet</p>'}
           </div>
         </div>
       </div>
@@ -779,1552 +1041,1714 @@ async function renderFamilyDashboard() {
   </div>`;
 }
 
-// ── DOCTOR DASHBOARD ─────────────────────────────────────────
-async function renderDoctorDashboard() {
-  const res = await API.get('/dashboard/doctor/' + State.user.id);
-  const d = res.data;
-  document.getElementById('page-content').innerHTML = `
-  <div class="dashboard-layout page">
-    ${roleSidebar('doctor','home')}
-    <div class="dashboard-content">
-      <div class="flex items-center justify-between mb-6">
-        <div>
-          <h1 class="text-2xl font-poppins font-bold text-gray-900">Doctor Dashboard</h1>
-          <p class="text-gray-500 text-sm mt-1">Dr. ${State.user.name} — Patient Care Overview</p>
+async function toggleAvailability() {
+  const res = await API.put('/caretakers/' + State.user?.id + '/availability', { isAvailable: true });
+  if (res.success) toast('Availability updated!', 'success');
+}
+window.toggleAvailability = toggleAvailability;
+
+// ─────────────────────────────────────────────────────────────
+// CARETAKERS LIST
+// ─────────────────────────────────────────────────────────────
+async function renderCaretakers(el) {
+  el.innerHTML = `<div class="max-w-screen-xl mx-auto px-4 py-6">
+    <div class="flex gap-6">
+      ${sidebar(familyLinks())}
+      <div class="flex-1 min-w-0">
+        ${mobileNav(familyLinks())}
+        <div class="bg-white rounded-2xl p-6 shadow-sm border border-gray-100 mb-6">
+          <h2 class="text-xl font-bold text-gray-900 mb-4">Find Verified Caretakers</h2>
+          <div class="grid sm:grid-cols-2 lg:grid-cols-4 gap-4">
+            <input id="ct-search" type="text" placeholder="Name, area, skill…" class="px-4 py-2.5 border border-gray-200 rounded-xl text-sm focus:ring-2 focus:ring-blue-500 outline-none" />
+            <select id="ct-gender" class="px-4 py-2.5 border border-gray-200 rounded-xl text-sm focus:ring-2 focus:ring-blue-500 outline-none bg-white">
+              <option value="">All Genders</option>
+              <option value="female">👩 Lady Caretaker</option>
+              <option value="male">👨 Gentleman Caretaker</option>
+            </select>
+            <select id="ct-skill" class="px-4 py-2.5 border border-gray-200 rounded-xl text-sm focus:ring-2 focus:ring-blue-500 outline-none bg-white">
+              <option value="">All Skills</option>
+              <option value="elder_care">Elder Care</option>
+              <option value="dementia_care">Dementia Care</option>
+              <option value="bedridden_care">Bedridden Care</option>
+              <option value="post_surgery">Post Surgery</option>
+              <option value="diabetes_care">Diabetes Care</option>
+              <option value="physiotherapy_assist">Physiotherapy</option>
+              <option value="medication_management">Medication Mgmt</option>
+            </select>
+            <select id="ct-avail" class="px-4 py-2.5 border border-gray-200 rounded-xl text-sm focus:ring-2 focus:ring-blue-500 outline-none bg-white">
+              <option value="">All Status</option>
+              <option value="true">Available Now</option>
+            </select>
+          </div>
+          <button onclick="loadCaretakers()" class="mt-4 bg-blue-600 hover:bg-blue-700 text-white px-6 py-2.5 rounded-xl text-sm font-medium transition flex items-center gap-2">
+            <i class="fas fa-search"></i> Search
+          </button>
         </div>
-        <button class="btn btn-primary btn-sm" onclick="toast('Video consultation feature active','info')">
-          <i class="fas fa-video mr-1"></i>Start Consultation
-        </button>
-      </div>
-
-      <div class="stats-grid mb-6">
-        ${[
-          {icon:'fa-users',color:'#2563eb',bg:'#eff6ff',label:'My Patients',value:d.summary.totalPatients},
-          {icon:'fa-triangle-exclamation',color:'#dc2626',bg:'#fff1f2',label:'Health Alerts',value:d.summary.healthAlerts},
-          {icon:'fa-video',color:'#7c3aed',bg:'#faf5ff',label:'Consultations Today',value:d.summary.consultationsToday},
-          {icon:'fa-file-medical',color:'#f97316',bg:'#fff7ed',label:'Pending Reports',value:d.summary.pendingReports},
-        ].map(s=>`
-        <div class="card-stat">
-          <div class="stat-icon mb-3" style="background:${s.bg};color:${s.color}"><i class="fas ${s.icon}"></i></div>
-          <div class="text-2xl font-bold text-gray-900">${s.value}</div>
-          <div class="text-sm text-gray-500 mt-1">${s.label}</div>
-        </div>`).join('')}
-      </div>
-
-      <div class="grid md:grid-cols-3 gap-6">
-        <!-- Patients List -->
-        <div class="md:col-span-2 card p-5">
-          <h3 class="font-bold text-gray-900 mb-4"><i class="fas fa-users mr-2 text-blue-600"></i>My Patients</h3>
-          ${d.patients.length ? d.patients.map(p=>`
-          <div class="flex items-center justify-between p-4 rounded-xl border border-gray-100 mb-3 hover:bg-gray-50 transition">
-            <div class="flex items-center gap-3">
-              <div class="w-10 h-10 bg-blue-100 rounded-full flex items-center justify-center font-bold text-blue-700">${p.name[0]}</div>
-              <div>
-                <div class="font-semibold text-gray-900">${p.name}</div>
-                <div class="text-xs text-gray-500">${p.age} yrs • ${p.bloodGroup} • ${p.medicalHistory.slice(0,2).join(', ')}</div>
-              </div>
-            </div>
-            ${p.latestVitals ? `
-            <div class="flex gap-3 text-xs">
-              <span class="bg-blue-50 text-blue-700 px-2 py-1 rounded-lg font-bold">BP: ${p.latestVitals.bp}</span>
-              <span class="bg-purple-50 text-purple-700 px-2 py-1 rounded-lg font-bold">Sugar: ${p.latestVitals.sugar}</span>
-            </div>` : '<span class="text-xs text-gray-400">No logs</span>'}
-          </div>`).join('') : '<div class="text-sm text-gray-400 text-center py-6">No patients assigned</div>'}
-        </div>
-
-        <!-- Alerts -->
-        <div class="card p-5">
-          <h3 class="font-bold text-gray-900 mb-4"><i class="fas fa-triangle-exclamation mr-2 text-red-500"></i>Health Alerts</h3>
-          ${d.alerts.length ? d.alerts.map(a=>`
-          <div class="p-3 rounded-xl bg-red-50 border border-red-100 mb-3">
-            <div class="text-xs font-bold text-red-700 mb-1">🚨 Abnormal Vitals</div>
-            <div class="text-xs text-red-600">BP: ${a.bp} | Sugar: ${a.sugar} | Pulse: ${a.pulse}</div>
-            <div class="text-xs text-gray-400 mt-1">${a.date}</div>
-          </div>`).join('') : '<div class="text-sm text-gray-400 text-center py-4">No alerts today</div>'}
-          <button onclick="showPage('health-logs')" class="btn btn-outline btn-sm w-full mt-2">View All Logs</button>
+        <div id="ct-list" class="grid sm:grid-cols-2 xl:grid-cols-3 gap-6">
+          <div class="col-span-full flex justify-center py-8"><div class="animate-spin w-8 h-8 border-4 border-blue-200 border-t-blue-600 rounded-full"></div></div>
         </div>
       </div>
     </div>
   </div>`;
+  loadCaretakers();
 }
 
-// ── CARETAKER DASHBOARD ──────────────────────────────────────
-async function renderCaretakerDashboard() {
-  const res = await API.get('/dashboard/caretaker/' + State.user.id);
-  const d = res.data;
-  document.getElementById('page-content').innerHTML = `
-  <div class="dashboard-layout page">
-    ${roleSidebar('caretaker','home')}
-    <div class="dashboard-content">
-      <div class="flex items-center justify-between mb-6">
-        <div>
-          <h1 class="text-2xl font-poppins font-bold text-gray-900">Caretaker Dashboard</h1>
-          <p class="text-gray-500 text-sm">${State.user.name} — Today's Schedule</p>
+async function loadCaretakers() {
+  const search = document.getElementById('ct-search')?.value || '';
+  const gender = document.getElementById('ct-gender')?.value || '';
+  const skill = document.getElementById('ct-skill')?.value || '';
+  const available = document.getElementById('ct-avail')?.value || '';
+  const params = new URLSearchParams();
+  if (search) params.set('search', search);
+  if (gender) params.set('gender', gender);
+  if (skill) params.set('skill', skill);
+  if (available) params.set('available', available);
+
+  const res = await API.get('/caretakers?' + params);
+  const listEl = document.getElementById('ct-list');
+  if (!listEl) return;
+  if (!res.success || !res.data?.length) {
+    listEl.innerHTML = '<div class="col-span-full text-center py-8 text-gray-400">No caretakers found</div>';
+    return;
+  }
+  listEl.innerHTML = res.data.map(ct => `
+    <div class="bg-white rounded-2xl shadow-sm border border-gray-100 p-6 hover:shadow-md transition">
+      <div class="flex items-start gap-4 mb-4">
+        <div class="w-14 h-14 bg-gradient-to-br from-${ct.gender==='female'?'pink':'blue'}-400 to-${ct.gender==='female'?'rose':'indigo'}-600 rounded-2xl flex items-center justify-center text-white text-xl font-bold flex-shrink-0">
+          ${ct.name.charAt(0)}
         </div>
-        <button onclick="toggleAvailability()" class="btn btn-success btn-sm"><i class="fas fa-toggle-on mr-1"></i>I'm Available</button>
+        <div class="flex-1 min-w-0">
+          <div class="font-bold text-gray-900">${ct.name}</div>
+          <div class="flex items-center gap-1 mt-1">
+            ${genderBadge(ct.gender)}
+          </div>
+          <div class="text-xs text-gray-500 mt-1">${ct.area}, ${ct.city}</div>
+          <div class="text-yellow-500 text-sm mt-1">${stars(ct.rating)} <span class="text-gray-500 text-xs">(${ct.totalReviews})</span></div>
+        </div>
+        <div class="flex-shrink-0">
+          <span class="px-2 py-1 rounded-full text-xs font-semibold ${ct.isAvailable ? 'bg-green-100 text-green-700' : 'bg-gray-100 text-gray-500'}">${ct.isAvailable ? '● Available' : '● Busy'}</span>
+        </div>
       </div>
-
-      <div class="stats-grid mb-6">
-        ${[
-          {icon:'fa-calendar-day',color:'#2563eb',bg:'#eff6ff',label:"Today's Shifts",value:d.summary.todayShifts},
-          {icon:'fa-clock',color:'#f97316',bg:'#fff7ed',label:'Pending Requests',value:d.summary.pendingRequests},
-          {icon:'fa-check-circle',color:'#16a34a',bg:'#f0fdf4',label:'Completed Jobs',value:d.summary.completedJobs},
-          {icon:'fa-indian-rupee-sign',color:'#059669',bg:'#ecfdf5',label:'Total Earnings',value:fmtCurrency(d.summary.totalEarnings)},
-        ].map(s=>`
-        <div class="card-stat">
-          <div class="stat-icon mb-3" style="background:${s.bg};color:${s.color}"><i class="fas ${s.icon}"></i></div>
-          <div class="text-2xl font-bold text-gray-900">${s.value}</div>
-          <div class="text-sm text-gray-500 mt-1">${s.label}</div>
-        </div>`).join('')}
+      <div class="flex flex-wrap gap-1 mb-4">
+        ${(ct.skills || []).slice(0, 3).map(s => `<span class="px-2 py-0.5 bg-blue-50 text-blue-700 text-xs rounded-full">${s.replace(/_/g,' ')}</span>`).join('')}
+        ${ct.skills?.length > 3 ? `<span class="px-2 py-0.5 bg-gray-100 text-gray-500 text-xs rounded-full">+${ct.skills.length-3} more</span>` : ''}
       </div>
+      <div class="grid grid-cols-2 gap-2 mb-4 text-sm">
+        <div class="bg-gray-50 rounded-xl p-2.5 text-center">
+          <div class="font-bold text-gray-900">${rupee(ct.hourlyRate)}<span class="text-xs text-gray-400">/hr</span></div>
+        </div>
+        <div class="bg-gray-50 rounded-xl p-2.5 text-center">
+          <div class="font-bold text-gray-900">${rupee(ct.dailyRate)}<span class="text-xs text-gray-400">/day</span></div>
+        </div>
+        <div class="bg-gray-50 rounded-xl p-2.5 text-center">
+          <div class="font-bold text-gray-900">${rupee(ct.weeklyRate || ct.dailyRate*7)}<span class="text-xs text-gray-400">/week</span></div>
+        </div>
+        <div class="bg-gray-50 rounded-xl p-2.5 text-center">
+          <div class="font-bold text-gray-900">${rupee(ct.monthlyRate)}<span class="text-xs text-gray-400">/month</span></div>
+        </div>
+      </div>
+      <div class="bg-yellow-50 rounded-lg p-2 text-xs text-yellow-700 mb-3 flex items-center gap-1">
+        <i class="fas fa-info-circle"></i> Platform fee 10% · Caretaker earns 90%
+      </div>
+      <div class="flex gap-2">
+        <button onclick="showPage('new-booking',{caretakerId:'${ct.id}',caretakerName:'${ct.name}'})" class="flex-1 bg-blue-600 hover:bg-blue-700 text-white text-sm font-semibold py-2.5 rounded-xl transition">
+          <i class="fas fa-calendar-plus mr-1"></i> Book Now
+        </button>
+        <button onclick="showPage('caretakers-list')" class="px-3 py-2.5 border border-gray-200 rounded-xl text-gray-600 hover:bg-gray-50 transition text-sm"><i class="fas fa-info"></i></button>
+      </div>
+    </div>
+  `).join('');
+}
+window.loadCaretakers = loadCaretakers;
 
-      <div class="grid md:grid-cols-2 gap-6">
-        <!-- Today's schedule -->
-        <div class="card p-5">
-          <h3 class="font-bold text-gray-900 mb-4"><i class="fas fa-calendar-day mr-2 text-blue-600"></i>Today's Schedule</h3>
-          ${d.todaySchedule.length ? d.todaySchedule.map(b=>`
-          <div class="p-4 rounded-xl bg-blue-50 border border-blue-100 mb-3">
-            <div class="flex justify-between items-start">
+// ─────────────────────────────────────────────────────────────
+// NEW BOOKING PAGE
+// ─────────────────────────────────────────────────────────────
+async function renderNewBooking(el, params = {}) {
+  const ctRes = await API.get('/caretakers');
+  const caretakers = ctRes.data || [];
+  const today = new Date().toISOString().split('T')[0];
+
+  el.innerHTML = `
+  <div class="max-w-screen-xl mx-auto px-4 py-6">
+    <div class="flex gap-6">
+      ${sidebar(familyLinks())}
+      <div class="flex-1 min-w-0">
+        ${mobileNav(familyLinks())}
+        <div class="bg-white rounded-2xl shadow-sm border border-gray-100 p-6 md:p-8 max-w-2xl">
+          <button onclick="showPage('bookings')" class="text-gray-400 hover:text-gray-600 mb-6 flex items-center gap-2 text-sm"><i class="fas fa-arrow-left"></i> Back</button>
+          <h2 class="text-xl font-bold text-gray-900 mb-6">📅 New Caretaker Booking</h2>
+
+          <!-- Commission notice -->
+          <div class="bg-blue-50 border border-blue-200 rounded-xl p-4 mb-6 flex items-start gap-3">
+            <i class="fas fa-info-circle text-blue-500 mt-0.5"></i>
+            <div class="text-sm text-blue-800">
+              <strong>Transparent Pricing:</strong> CareConnect charges a 10% platform fee on bookings.
+              The caretaker receives 90% of the amount billed.
+            </div>
+          </div>
+
+          <form onsubmit="submitBooking(event)" class="space-y-5" id="booking-form">
+            <div>
+              <label class="block text-sm font-medium text-gray-700 mb-1">Caretaker *</label>
+              <select id="bk-caretaker" class="w-full px-4 py-2.5 border border-gray-200 rounded-xl text-sm focus:ring-2 focus:ring-blue-500 outline-none bg-white" required onchange="updateBookingCalc()">
+                <option value="">Select caretaker…</option>
+                ${caretakers.map(ct => `<option value="${ct.id}" data-hourly="${ct.hourlyRate}" data-daily="${ct.dailyRate}" data-weekly="${ct.weeklyRate||ct.dailyRate*7}" data-monthly="${ct.monthlyRate}" data-gender="${ct.gender}" ${params.caretakerId===ct.id?'selected':''}>${ct.name} (${ct.gender==='female'?'Lady':'Gentleman'}) · ${rupee(ct.dailyRate)}/day · ${ct.area}</option>`).join('')}
+              </select>
+            </div>
+
+            <div>
+              <label class="block text-sm font-medium text-gray-700 mb-2">Booking Type *</label>
+              <div class="grid grid-cols-2 sm:grid-cols-4 gap-2" id="booking-type-selector">
+                ${[
+                  ['hourly','⏱ Hourly','Per hour basis'],
+                  ['short_term_daily','📅 Daily','Short-term (1+ days)'],
+                  ['long_term_weekly','📆 Weekly','Long-term (1 week)'],
+                  ['long_term_monthly','🗓 Monthly','Long-term (1 month+)']
+                ].map(([val,label,desc]) => `
+                  <label class="cursor-pointer">
+                    <input type="radio" name="bookingCategory" value="${val}" class="sr-only" onchange="updateBookingFields('${val}');updateBookingCalc()" ${val==='short_term_daily'?'checked':''}>
+                    <div class="booking-type-btn border-2 border-gray-200 rounded-xl p-3 text-center hover:border-blue-400 transition" data-val="${val}">
+                      <div class="text-lg mb-0.5">${label.split(' ')[0]}</div>
+                      <div class="text-xs font-semibold text-gray-700">${label.split(' ').slice(1).join(' ')}</div>
+                      <div class="text-xs text-gray-400">${desc}</div>
+                    </div>
+                  </label>
+                `).join('')}
+              </div>
+            </div>
+
+            <div class="grid sm:grid-cols-2 gap-4">
               <div>
-                <div class="font-bold text-gray-900">${b.patientName}</div>
-                <div class="text-xs text-gray-500">${b.patientAge} yrs • ${b.address}</div>
-                <div class="text-xs text-blue-700 mt-1 font-semibold">${b.startTime||'08:00'} - ${b.endTime||'20:00'}</div>
+                <label class="block text-sm font-medium text-gray-700 mb-1">Start Date *</label>
+                <input id="bk-start" type="date" value="${today}" min="${today}" class="w-full px-4 py-2.5 border border-gray-200 rounded-xl text-sm focus:ring-2 focus:ring-blue-500 outline-none" required onchange="updateBookingCalc()" />
               </div>
-              ${badge(b.status)}
+              <div id="end-date-wrapper">
+                <label class="block text-sm font-medium text-gray-700 mb-1">End Date</label>
+                <input id="bk-end" type="date" value="${today}" min="${today}" class="w-full px-4 py-2.5 border border-gray-200 rounded-xl text-sm focus:ring-2 focus:ring-blue-500 outline-none" onchange="updateBookingCalc()" />
+              </div>
             </div>
-          </div>`).join('') : '<div class="text-sm text-gray-400 text-center py-6">No shifts today</div>'}
-        </div>
 
-        <!-- Medicine Reminders -->
-        <div class="card p-5">
-          <h3 class="font-bold text-gray-900 mb-4"><i class="fas fa-pills mr-2 text-purple-600"></i>Medicine Reminders</h3>
-          ${d.medicineReminders.length ? d.medicineReminders.map(m=>`
-          <div class="med-card mb-3">
-            <div class="flex justify-between items-start mb-2">
-              <div class="font-semibold text-sm text-gray-900">${m.name}</div>
-              <span class="med-time-chip">${m.times.join(', ')}</span>
-            </div>
-            <div class="text-xs text-gray-500">${m.dosage} • ${m.frequency.replace('_',' ')} • Patient: ${m.patientName}</div>
-            <button onclick="toast('Medicine marked as given!','success')" class="btn btn-success btn-sm mt-2 w-full"><i class="fas fa-check mr-1"></i>Mark as Given</button>
-          </div>`).join('') : '<div class="text-sm text-gray-400 text-center py-4">No reminders right now</div>'}
-        </div>
-
-        <!-- Pending Booking Requests -->
-        <div class="card p-5">
-          <h3 class="font-bold text-gray-900 mb-4"><i class="fas fa-clock mr-2 text-orange-500"></i>Pending Requests</h3>
-          ${d.pendingBookings.length ? d.pendingBookings.map(b=>`
-          <div class="p-4 rounded-xl border border-gray-100 mb-3">
-            <div class="flex justify-between items-center">
+            <div id="time-fields" class="hidden grid sm:grid-cols-2 gap-4">
               <div>
-                <div class="font-semibold text-sm text-gray-900">${b.patientName}</div>
-                <div class="text-xs text-gray-500">${b.type} • ${b.startDate} • ${fmtCurrency(b.totalAmount)}</div>
+                <label class="block text-sm font-medium text-gray-700 mb-1">Start Time *</label>
+                <input id="bk-starttime" type="time" value="08:00" class="w-full px-4 py-2.5 border border-gray-200 rounded-xl text-sm focus:ring-2 focus:ring-blue-500 outline-none" onchange="updateBookingCalc()" />
               </div>
-              <div class="flex gap-2">
-                <button onclick="updateBookingStatus('${b.id}','accepted')" class="btn btn-success btn-sm"><i class="fas fa-check"></i></button>
-                <button onclick="updateBookingStatus('${b.id}','cancelled')" class="btn btn-danger btn-sm"><i class="fas fa-times"></i></button>
+              <div>
+                <label class="block text-sm font-medium text-gray-700 mb-1">End Time *</label>
+                <input id="bk-endtime" type="time" value="14:00" class="w-full px-4 py-2.5 border border-gray-200 rounded-xl text-sm focus:ring-2 focus:ring-blue-500 outline-none" onchange="updateBookingCalc()" />
               </div>
             </div>
-          </div>`).join('') : '<div class="text-sm text-gray-400 text-center py-4">No pending requests</div>'}
-        </div>
 
-        <!-- Log Health Vitals -->
-        <div class="card p-5">
-          <h3 class="font-bold text-gray-900 mb-4"><i class="fas fa-heart-pulse mr-2 text-red-500"></i>Log Patient Vitals</h3>
-          <form onsubmit="submitHealthLog(event)">
-            <div class="grid grid-cols-2 gap-3 mb-3">
-              <div class="form-group"><label class="form-label text-xs">BP (systolic/diastolic)</label><input name="bp" class="form-control" placeholder="120/80" required /></div>
-              <div class="form-group"><label class="form-label text-xs">Blood Sugar (mg/dL)</label><input name="sugar" type="number" class="form-control" placeholder="110" required /></div>
-              <div class="form-group"><label class="form-label text-xs">Pulse (bpm)</label><input name="pulse" type="number" class="form-control" placeholder="72" required /></div>
-              <div class="form-group"><label class="form-label text-xs">Temp (°F)</label><input name="temperature" type="number" step="0.1" class="form-control" placeholder="98.6" /></div>
-              <div class="form-group"><label class="form-label text-xs">O₂ Saturation (%)</label><input name="oxygenSaturation" type="number" class="form-control" placeholder="98" /></div>
-              <div class="form-group"><label class="form-label text-xs">Weight (kg)</label><input name="weight" type="number" step="0.1" class="form-control" placeholder="70" /></div>
+            <div>
+              <label class="block text-sm font-medium text-gray-700 mb-1">Patient Address *</label>
+              <input id="bk-address" type="text" placeholder="Full address where care is needed" class="w-full px-4 py-2.5 border border-gray-200 rounded-xl text-sm focus:ring-2 focus:ring-blue-500 outline-none" required />
             </div>
-            <div class="form-group mb-3"><label class="form-label text-xs">Notes</label><textarea name="notes" class="form-control" rows="2" placeholder="Patient's condition today..."></textarea></div>
-            <button type="submit" class="btn btn-primary w-full btn-sm"><i class="fas fa-save mr-1"></i>Save Vitals</button>
+            <div>
+              <label class="block text-sm font-medium text-gray-700 mb-1">Notes</label>
+              <textarea id="bk-notes" rows="3" placeholder="Special requirements, patient condition, etc." class="w-full px-4 py-2.5 border border-gray-200 rounded-xl text-sm focus:ring-2 focus:ring-blue-500 outline-none resize-none"></textarea>
+            </div>
+
+            <!-- Cost Breakdown -->
+            <div id="cost-breakdown" class="bg-gray-50 rounded-2xl p-5 border border-gray-200">
+              <h4 class="font-bold text-gray-900 mb-3">💰 Cost Breakdown</h4>
+              <div class="space-y-2 text-sm">
+                <div class="flex justify-between"><span class="text-gray-600">Gross Amount</span><span id="bk-gross" class="font-semibold">₹0</span></div>
+                <div class="flex justify-between text-red-600"><span>Platform Fee (10%)</span><span id="bk-commission">-₹0</span></div>
+                <div class="flex justify-between text-green-600"><span>Caretaker Earnings (90%)</span><span id="bk-earnings">₹0</span></div>
+                <div class="border-t border-gray-200 pt-2 flex justify-between font-bold text-gray-900 text-base">
+                  <span>You Pay</span><span id="bk-total">₹0</span>
+                </div>
+              </div>
+            </div>
+
+            <button type="submit" class="w-full bg-blue-600 hover:bg-blue-700 text-white font-bold py-3.5 rounded-xl transition flex items-center justify-center gap-2">
+              <i class="fas fa-calendar-plus"></i> Create Booking
+            </button>
           </form>
         </div>
       </div>
     </div>
   </div>`;
+
+  // Highlight selected booking type
+  document.querySelectorAll('.booking-type-btn').forEach(btn => {
+    btn.addEventListener('click', () => {
+      document.querySelectorAll('.booking-type-btn').forEach(b => b.classList.remove('border-blue-500', 'bg-blue-50'));
+      btn.classList.add('border-blue-500', 'bg-blue-50');
+    });
+  });
+  // Select daily by default
+  const defaultBtn = document.querySelector('[data-val="short_term_daily"]');
+  if (defaultBtn) { defaultBtn.classList.add('border-blue-500', 'bg-blue-50'); }
+  updateBookingFields('short_term_daily');
+  updateBookingCalc();
 }
 
-// ── PATIENT DASHBOARD ─────────────────────────────────────────
-async function renderPatientDashboard() {
-  const res = await API.get('/dashboard/patient/' + State.user.id);
-  const d = res.data;
-  if (!d.patient) { document.getElementById('page-content').innerHTML = '<div class="text-center py-20">Patient profile not found. <button onclick="showPage(\'family-dashboard\')" class="btn btn-primary btn-sm ml-2">Go to Family Dashboard</button></div>'; return; }
-  const p = d.patient;
-  const l = d.latestVitals;
-  document.getElementById('page-content').innerHTML = `
-  <div class="page p-4 max-w-4xl mx-auto">
-    <!-- Header -->
-    <div class="emergency-banner mb-6">
-      <div class="flex items-center justify-between">
-        <div>
-          <h1 class="text-xl font-bold mb-1">Hello, ${p.name} 👋</h1>
-          <p class="text-red-200 text-sm">${p.age} years • ${p.bloodGroup} • ${p.gender}</p>
-        </div>
-        <button onclick="triggerEmergency()" class="sos-btn"><i class="fas fa-exclamation-triangle"></i></button>
-      </div>
-    </div>
-
-    <!-- Vitals -->
-    ${l ? `
-    <div class="card p-5 mb-5">
-      <h3 class="font-bold text-gray-900 mb-4"><i class="fas fa-heart-pulse mr-2 text-red-500"></i>Latest Vitals — ${l.date}</h3>
-      <div class="grid grid-cols-3 md:grid-cols-5 gap-3">
-        <div class="vital-card ${getVitalClass('bp',l.bp)}"><div class="vital-icon">🩸</div><div class="vital-value">${l.bp}</div><div class="vital-label">Blood Pressure</div></div>
-        <div class="vital-card ${getVitalClass('sugar',l.sugar)}"><div class="vital-icon">🧪</div><div class="vital-value">${l.sugar}</div><div class="vital-label">Sugar mg/dL</div></div>
-        <div class="vital-card ${getVitalClass('pulse',l.pulse)}"><div class="vital-icon">💓</div><div class="vital-value">${l.pulse}</div><div class="vital-label">Pulse bpm</div></div>
-        ${l.temperature ? `<div class="vital-card"><div class="vital-icon">🌡️</div><div class="vital-value">${l.temperature}°</div><div class="vital-label">Temperature</div></div>` : ''}
-        ${l.oxygenSaturation ? `<div class="vital-card ${l.oxygenSaturation<95?'vital-danger':l.oxygenSaturation<97?'vital-warning':'vital-normal'}"><div class="vital-icon">💨</div><div class="vital-value">${l.oxygenSaturation}%</div><div class="vital-label">O₂ Saturation</div></div>` : ''}
-      </div>
-      ${l.notes ? `<div class="mt-3 p-3 bg-gray-50 rounded-xl text-sm text-gray-600"><i class="fas fa-sticky-note mr-2 text-gray-400"></i>${l.notes}</div>` : ''}
-    </div>` : ''}
-
-    <!-- Care Team & Medicines -->
-    <div class="grid md:grid-cols-2 gap-5 mb-5">
-      <div class="card p-5">
-        <h3 class="font-bold text-gray-900 mb-3"><i class="fas fa-stethoscope mr-2 text-blue-600"></i>My Care Team</h3>
-        ${d.doctor ? `
-        <div class="flex items-center gap-3 p-3 rounded-xl bg-blue-50 mb-3">
-          <div class="w-10 h-10 bg-blue-200 rounded-full flex items-center justify-center font-bold text-blue-700">Dr</div>
-          <div>
-            <div class="font-semibold text-sm">${d.doctor.name}</div>
-            <div class="text-xs text-gray-500">${d.doctor.specialization}</div>
-            <div class="text-xs text-blue-600">${d.doctor.phone}</div>
-          </div>
-        </div>` : '<div class="text-xs text-gray-400 mb-2">No doctor assigned</div>'}
-        ${d.caretaker ? `
-        <div class="flex items-center gap-3 p-3 rounded-xl bg-green-50">
-          <div class="w-10 h-10 bg-green-200 rounded-full flex items-center justify-center font-bold text-green-700">C</div>
-          <div>
-            <div class="font-semibold text-sm">${d.caretaker.name}</div>
-            <div class="text-xs text-gray-500">Caretaker • ⭐ ${d.caretaker.rating}</div>
-            <div class="text-xs text-green-600">${d.caretaker.phone}</div>
-          </div>
-        </div>` : '<div class="text-xs text-gray-400">No caretaker assigned</div>'}
-      </div>
-
-      <div class="card p-5">
-        <h3 class="font-bold text-gray-900 mb-3"><i class="fas fa-pills mr-2 text-purple-600"></i>My Medicines</h3>
-        ${d.medicines.length ? d.medicines.map(m=>`
-        <div class="med-card mb-2">
-          <div class="flex justify-between items-center">
-            <div>
-              <div class="font-semibold text-sm">${m.name}</div>
-              <div class="text-xs text-gray-500">${m.dosage}</div>
-            </div>
-            <div class="flex gap-1">${m.times.map(t=>`<span class="med-time-chip">${t}</span>`).join('')}</div>
-          </div>
-        </div>`).join('') : '<div class="text-sm text-gray-400">No medicines prescribed</div>'}
-      </div>
-    </div>
-  </div>`;
+function updateBookingFields(cat) {
+  const timeFields = document.getElementById('time-fields');
+  const endWrapper = document.getElementById('end-date-wrapper');
+  if (!timeFields) return;
+  if (cat === 'hourly') {
+    timeFields.classList.remove('hidden');
+    endWrapper && (endWrapper.style.display = 'none');
+  } else {
+    timeFields.classList.add('hidden');
+    endWrapper && (endWrapper.style.display = '');
+    if (cat === 'long_term_weekly') {
+      const start = document.getElementById('bk-start')?.value;
+      if (start) {
+        const end = new Date(start);
+        end.setDate(end.getDate() + 6);
+        const endEl = document.getElementById('bk-end');
+        if (endEl) endEl.value = end.toISOString().split('T')[0];
+      }
+    } else if (cat === 'long_term_monthly') {
+      const start = document.getElementById('bk-start')?.value;
+      if (start) {
+        const end = new Date(start);
+        end.setMonth(end.getMonth() + 1);
+        const endEl = document.getElementById('bk-end');
+        if (endEl) endEl.value = end.toISOString().split('T')[0];
+      }
+    }
+  }
+  updateBookingCalc();
 }
+window.updateBookingFields = updateBookingFields;
 
-// ── CARETAKERS LIST ──────────────────────────────────────────
-async function renderCaretakersList() {
-  const res = await API.get('/caretakers');
-  const list = res.data || [];
-  document.getElementById('page-content').innerHTML = `
-  <div class="page p-6 max-w-6xl mx-auto">
-    <div class="flex flex-wrap items-center justify-between mb-6 gap-3">
-      <div>
-        <h1 class="text-2xl font-poppins font-bold text-gray-900">Find Caretakers</h1>
-        <p class="text-gray-500 text-sm">${list.length} verified caretakers available</p>
-      </div>
-      <button onclick="showPage('map-view')" class="btn btn-outline btn-sm"><i class="fas fa-map mr-1"></i>Map View</button>
-    </div>
+function updateBookingCalc() {
+  const ctSelect = document.getElementById('bk-caretaker');
+  const opt = ctSelect?.selectedOptions[0];
+  if (!opt || !opt.value) return;
 
-    <!-- Filters -->
-    <div class="card p-4 mb-6">
-      <div class="grid md:grid-cols-4 gap-3">
-        <div class="form-group"><label class="form-label text-xs">Search</label>
-          <input id="ct-search" class="form-control" placeholder="Name or area..." oninput="filterCaretakers()" /></div>
-        <div class="form-group"><label class="form-label text-xs">Skill</label>
-          <select id="ct-skill" class="form-control form-select" onchange="filterCaretakers()">
-            <option value="">All Skills</option>
-            <option value="elder_care">Elder Care</option>
-            <option value="dementia_care">Dementia Care</option>
-            <option value="bedridden_care">Bedridden Care</option>
-            <option value="post_surgery">Post Surgery</option>
-            <option value="diabetes_care">Diabetes Care</option>
-          </select>
-        </div>
-        <div class="form-group"><label class="form-label text-xs">Availability</label>
-          <select id="ct-avail" class="form-control form-select" onchange="filterCaretakers()">
-            <option value="">Any</option>
-            <option value="true">Available Now</option>
-            <option value="false">Booked</option>
-          </select>
-        </div>
-        <div class="form-group"><label class="form-label text-xs">Min Rating</label>
-          <select id="ct-rating" class="form-control form-select" onchange="filterCaretakers()">
-            <option value="">Any</option>
-            <option value="4">4+ Stars</option>
-            <option value="4.5">4.5+ Stars</option>
-          </select>
-        </div>
-      </div>
-    </div>
+  const cat = document.querySelector('input[name="bookingCategory"]:checked')?.value || 'short_term_daily';
+  const hourly = parseFloat(opt.dataset.hourly || 0);
+  const daily = parseFloat(opt.dataset.daily || 0);
+  const weekly = parseFloat(opt.dataset.weekly || daily * 7);
+  const monthly = parseFloat(opt.dataset.monthly || 0);
 
-    <div id="caretakers-grid" class="grid md:grid-cols-2 lg:grid-cols-3 gap-5"></div>
-  </div>`;
+  let gross = 0;
+  if (cat === 'hourly') {
+    const st = document.getElementById('bk-starttime')?.value;
+    const et = document.getElementById('bk-endtime')?.value;
+    if (st && et) {
+      const hours = (new Date('2024-01-01T' + et).getTime() - new Date('2024-01-01T' + st).getTime()) / 3600000;
+      gross = Math.max(1, hours) * hourly;
+    }
+  } else if (cat === 'short_term_daily') {
+    const start = document.getElementById('bk-start')?.value;
+    const end = document.getElementById('bk-end')?.value;
+    if (start && end) {
+      const days = Math.max(1, Math.round((new Date(end) - new Date(start)) / 86400000) + 1);
+      gross = days * daily;
+    }
+  } else if (cat === 'long_term_weekly') {
+    gross = weekly;
+  } else if (cat === 'long_term_monthly') {
+    const start = document.getElementById('bk-start')?.value;
+    const end = document.getElementById('bk-end')?.value;
+    if (start && end) {
+      const months = Math.max(1, Math.round((new Date(end) - new Date(start)) / (30 * 86400000)));
+      gross = months * monthly;
+    } else gross = monthly;
+  }
 
-  window._allCaretakers = list;
-  renderCaretakersGrid(list);
+  gross = Math.round(gross);
+  const commission = Math.round(gross * 0.10);
+  const earnings = gross - commission;
+
+  document.getElementById('bk-gross').textContent = rupee(gross);
+  document.getElementById('bk-commission').textContent = '-' + rupee(commission);
+  document.getElementById('bk-earnings').textContent = rupee(earnings);
+  document.getElementById('bk-total').textContent = rupee(gross);
 }
+window.updateBookingCalc = updateBookingCalc;
 
-function filterCaretakers() {
-  let list = window._allCaretakers || [];
-  const search = document.getElementById('ct-search')?.value.toLowerCase();
-  const skill = document.getElementById('ct-skill')?.value;
-  const avail = document.getElementById('ct-avail')?.value;
-  const rating = parseFloat(document.getElementById('ct-rating')?.value);
-  if (search) list = list.filter(c => c.name.toLowerCase().includes(search) || c.area.toLowerCase().includes(search));
-  if (skill) list = list.filter(c => c.skills.includes(skill));
-  if (avail) list = list.filter(c => c.isAvailable === (avail === 'true'));
-  if (rating) list = list.filter(c => c.rating >= rating);
-  renderCaretakersGrid(list);
-}
-
-function renderCaretakersGrid(list) {
-  const grid = document.getElementById('caretakers-grid');
-  if (!grid) return;
-  grid.innerHTML = list.length ? list.map(ct => `
-  <div class="caretaker-card" onclick="openCaretakerModal('${ct.id}')">
-    <div class="flex items-start gap-3 mb-3">
-      <div class="profile-avatar w-14 h-14 text-xl">${ct.name[0]}</div>
-      <div class="flex-1">
-        <div class="font-bold text-gray-900">${ct.name}</div>
-        <div class="text-xs text-gray-500">${ct.city} • ${ct.area}</div>
-        <div class="flex items-center gap-2 mt-1">
-          ${stars(Math.round(ct.rating))}
-          <span class="text-xs text-gray-500">${ct.rating} (${ct.totalReviews})</span>
-        </div>
-      </div>
-      <div>
-        <span class="availability-dot ${ct.isAvailable ? 'available' : 'unavailable'}"></span>
-        <span class="text-xs ${ct.isAvailable ? 'text-green-600' : 'text-red-500'} font-medium">${ct.isAvailable ? 'Available' : 'Busy'}</span>
-      </div>
-    </div>
-    <div class="flex flex-wrap gap-1 mb-3">${ct.skills.map(skillChip).join('')}</div>
-    <div class="flex justify-between items-center text-sm border-t border-gray-100 pt-3">
-      <div>
-        <span class="font-bold text-blue-700">${fmtCurrency(ct.dailyRate)}</span>
-        <span class="text-gray-400 text-xs">/day</span>
-      </div>
-      <div class="text-xs text-gray-500">${ct.experience} yrs exp</div>
-      ${ct.isKYCVerified ? '<span class="badge badge-approved text-xs"><i class="fas fa-shield-halved mr-1"></i>KYC ✓</span>' : '<span class="badge badge-pending text-xs">KYC Pending</span>'}
-    </div>
-  </div>`).join('') : '<div class="col-span-3 text-center py-16 text-gray-400"><i class="fas fa-search text-4xl mb-3 block"></i>No caretakers found</div>';
-}
-
-async function openCaretakerModal(id) {
-  const res = await API.get('/caretakers/' + id);
-  const ct = res.data;
-  if (!ct) return;
-  const modal = document.createElement('div');
-  modal.className = 'modal-overlay';
-  modal.innerHTML = `
-  <div class="modal">
-    <div class="modal-header">
-      <div class="flex items-center gap-3">
-        <div class="profile-avatar">${ct.name[0]}</div>
-        <div>
-          <h2 class="text-xl font-bold text-gray-900">${ct.name}</h2>
-          <div class="flex items-center gap-2">${stars(Math.round(ct.rating))}<span class="text-sm text-gray-500">${ct.rating} (${ct.totalReviews} reviews)</span></div>
-        </div>
-      </div>
-      <button onclick="this.closest('.modal-overlay').remove()" class="p-2 hover:bg-gray-100 rounded-lg text-gray-400">✕</button>
-    </div>
-    <div class="modal-body">
-      <div class="grid grid-cols-3 gap-3 mb-4">
-        <div class="text-center p-3 bg-blue-50 rounded-xl">
-          <div class="font-bold text-blue-700">${fmtCurrency(ct.hourlyRate)}</div><div class="text-xs text-gray-500">Per Hour</div>
-        </div>
-        <div class="text-center p-3 bg-green-50 rounded-xl">
-          <div class="font-bold text-green-700">${fmtCurrency(ct.dailyRate)}</div><div class="text-xs text-gray-500">Per Day</div>
-        </div>
-        <div class="text-center p-3 bg-purple-50 rounded-xl">
-          <div class="font-bold text-purple-700">${fmtCurrency(ct.monthlyRate)}</div><div class="text-xs text-gray-500">Per Month</div>
-        </div>
-      </div>
-      <p class="text-sm text-gray-600 mb-4">${ct.bio}</p>
-      <div class="mb-4"><div class="font-semibold text-sm text-gray-700 mb-2">Skills</div><div class="flex flex-wrap gap-1">${ct.skills.map(skillChip).join('')}</div></div>
-      <div class="mb-4"><div class="font-semibold text-sm text-gray-700 mb-2">Certifications</div><div class="flex flex-wrap gap-1">${ct.certifications.map(c=>`<span class="badge badge-approved">${c}</span>`).join('')}</div></div>
-      <div class="mb-4"><div class="font-semibold text-sm text-gray-700 mb-2">Languages</div><span class="text-sm text-gray-600">${ct.languages.join(', ')}</span></div>
-      ${ct.isKYCVerified ? '<div class="flex items-center gap-2 p-3 bg-green-50 rounded-xl text-sm text-green-700"><i class="fas fa-shield-halved"></i><strong>KYC Verified</strong> — Identity documents verified</div>' : '<div class="p-3 bg-yellow-50 rounded-xl text-sm text-yellow-700"><i class="fas fa-clock mr-1"></i>KYC verification in progress</div>'}
-    </div>
-    <div class="modal-footer">
-      <button onclick="this.closest('.modal-overlay').remove()" class="btn btn-ghost">Cancel</button>
-      ${State.user ? `<button onclick="this.closest('.modal-overlay').remove();openBookingModal('${ct.id}','${ct.name}')" class="btn btn-primary"><i class="fas fa-calendar-plus mr-1"></i>Book Now</button>` : `<button onclick="showPage('login')" class="btn btn-primary">Login to Book</button>`}
-    </div>
-  </div>`;
-  document.body.appendChild(modal);
-}
-
-function openBookingModal(caretakerId, caretakerName) {
-  const modal = document.createElement('div');
-  modal.className = 'modal-overlay';
-  modal.innerHTML = `
-  <div class="modal">
-    <div class="modal-header"><h2 class="text-xl font-bold">Book ${caretakerName}</h2><button onclick="this.closest('.modal-overlay').remove()" class="p-2 hover:bg-gray-100 rounded-lg text-gray-400">✕</button></div>
-    <div class="modal-body">
-      <form onsubmit="submitBooking(event,'${caretakerId}')">
-        <div class="form-group mb-3">
-          <label class="form-label">Booking Type</label>
-          <select name="type" class="form-control form-select" required>
-            <option value="hourly">Hourly</option>
-            <option value="daily">Daily</option>
-            <option value="monthly">Monthly</option>
-          </select>
-        </div>
-        <div class="grid grid-cols-2 gap-3 mb-3">
-          <div class="form-group"><label class="form-label">Start Date</label><input name="startDate" type="date" class="form-control" required /></div>
-          <div class="form-group"><label class="form-label">End Date</label><input name="endDate" type="date" class="form-control" /></div>
-        </div>
-        <div class="grid grid-cols-2 gap-3 mb-3">
-          <div class="form-group"><label class="form-label">Start Time</label><input name="startTime" type="time" class="form-control" /></div>
-          <div class="form-group"><label class="form-label">End Time</label><input name="endTime" type="time" class="form-control" /></div>
-        </div>
-        <div class="form-group mb-3"><label class="form-label">Address</label><input name="address" class="form-control" placeholder="Patient's address" /></div>
-        <div class="form-group mb-4"><label class="form-label">Special Notes</label><textarea name="notes" class="form-control" rows="2" placeholder="Any special requirements..."></textarea></div>
-        <button type="submit" class="btn btn-primary w-full"><i class="fas fa-calendar-check mr-1"></i>Confirm Booking</button>
-      </form>
-    </div>
-  </div>`;
-  document.body.appendChild(modal);
-}
-
-async function submitBooking(e, caretakerId) {
+async function submitBooking(e) {
   e.preventDefault();
-  const form = e.target;
+  const cat = document.querySelector('input[name="bookingCategory"]:checked')?.value;
   const body = {
-    caretakerId, patientId: 'p001', familyMemberId: State.user.id,
-    type: form.type.value, startDate: form.startDate.value,
-    endDate: form.endDate.value || form.startDate.value,
-    startTime: form.startTime.value, endTime: form.endTime.value,
-    address: form.address.value, notes: form.notes.value
+    patientId: 'p001',
+    caretakerId: document.getElementById('bk-caretaker').value,
+    familyMemberId: State.user?.id,
+    bookingCategory: cat,
+    startDate: document.getElementById('bk-start').value,
+    endDate: document.getElementById('bk-end')?.value || document.getElementById('bk-start').value,
+    startTime: cat === 'hourly' ? document.getElementById('bk-starttime')?.value : undefined,
+    endTime: cat === 'hourly' ? document.getElementById('bk-endtime')?.value : undefined,
+    address: document.getElementById('bk-address').value,
+    notes: document.getElementById('bk-notes').value
   };
+  if (!body.caretakerId) { toast('Please select a caretaker', 'warning'); return; }
+  const btn = e.target.querySelector('button[type="submit"]');
+  btn.disabled = true; btn.innerHTML = '<i class="fas fa-spinner fa-spin mr-2"></i>Creating…';
   const res = await API.post('/bookings', body);
-  form.closest('.modal-overlay').remove();
-  if (res.success) { toast('Booking created! Total: ' + fmtCurrency(res.data.totalAmount), 'success'); showPage('bookings'); }
-  else toast(res.message || 'Booking failed', 'error');
+  if (res.success) {
+    toast('Booking created! ' + rupee(res.data.totalAmount) + ' (Caretaker earns: ' + rupee(res.data.caretakerEarnings) + ')', 'success');
+    showPage('bookings');
+  } else {
+    toast(res.message || 'Failed to create booking', 'error');
+    btn.disabled = false; btn.innerHTML = '<i class="fas fa-calendar-plus mr-2"></i>Create Booking';
+  }
 }
+window.submitBooking = submitBooking;
 
-// ── DOCTORS LIST ──────────────────────────────────────────────
-async function renderDoctorsList() {
-  const res = await API.get('/doctors?approved=true');
-  const list = res.data || [];
-  document.getElementById('page-content').innerHTML = `
-  <div class="page p-6 max-w-6xl mx-auto">
-    <div class="flex items-center justify-between mb-6">
-      <div><h1 class="text-2xl font-poppins font-bold text-gray-900">Specialist Doctors</h1>
-      <p class="text-gray-500 text-sm">${list.length} verified doctors available for consultation</p></div>
-    </div>
-    <div class="grid md:grid-cols-2 lg:grid-cols-3 gap-5">
-      ${list.map(doc=>`
-      <div class="caretaker-card">
-        <div class="flex items-start gap-3 mb-3">
-          <div class="w-14 h-14 bg-gradient-to-br from-purple-500 to-indigo-600 rounded-full flex items-center justify-center text-white font-bold text-lg">Dr</div>
-          <div class="flex-1">
-            <div class="font-bold text-gray-900">${doc.name}</div>
-            <div class="text-xs text-blue-600 font-medium">${doc.specialization}</div>
-            <div class="text-xs text-gray-500">${doc.hospitalName}</div>
-            <div class="flex items-center gap-1 mt-1">${stars(Math.round(doc.rating))}<span class="text-xs text-gray-500">${doc.rating} (${doc.totalReviews})</span></div>
-          </div>
-        </div>
-        <div class="text-xs text-gray-500 mb-2">${doc.qualification}</div>
-        <div class="text-xs text-gray-500 mb-3"><i class="fas fa-map-marker-alt mr-1"></i>${doc.area}, ${doc.city}</div>
-        <div class="border-t border-gray-100 pt-3 flex justify-between items-center">
-          <div><span class="font-bold text-purple-700">${fmtCurrency(doc.consultationFee)}</span><span class="text-xs text-gray-400"> /consult</span></div>
-          <button onclick="toast('Video call with ${doc.name} initiated!','success')" class="btn btn-primary btn-sm"><i class="fas fa-video mr-1"></i>Consult</button>
-        </div>
-      </div>`).join('')}
-    </div>
-  </div>`;
-}
+// ─────────────────────────────────────────────────────────────
+// BOOKINGS LIST
+// ─────────────────────────────────────────────────────────────
+async function renderBookings(el) {
+  const role = State.user?.role;
+  const qParam = role === 'caretaker' ? 'caretakerId=' + State.user?.id : 'familyMemberId=' + State.user?.id;
+  const res = await API.get('/bookings?' + qParam);
+  const data = res.data || [];
 
-// ── BOOKINGS PAGE ─────────────────────────────────────────────
-async function renderBookings() {
-  const q = State.user?.role === 'caretaker' ? '?caretakerId=' + State.user.id : '?familyMemberId=' + State.user.id;
-  const res = await API.get('/bookings' + q);
-  const list = res.data || [];
-  document.getElementById('page-content').innerHTML = `
-  <div class="page p-6 max-w-6xl mx-auto">
-    <div class="flex items-center justify-between mb-6">
-      <div><h1 class="text-2xl font-poppins font-bold text-gray-900">Bookings</h1>
-      <p class="text-gray-500 text-sm">${list.length} total bookings</p></div>
-      ${State.user?.role === 'family_member' ? `<button onclick="showPage('caretakers-list')" class="btn btn-primary btn-sm"><i class="fas fa-plus mr-1"></i>New Booking</button>` : ''}
-    </div>
-    <!-- Status filter tabs -->
-    <div class="flex gap-2 mb-5 flex-wrap">
-      ${['all','pending','accepted','ongoing','completed','cancelled'].map(s=>`
-      <button onclick="filterBookingsByStatus('${s}')" id="tab-${s}" class="btn btn-sm ${s==='all'?'btn-primary':'btn-ghost'} tab-btn">${s.charAt(0).toUpperCase()+s.slice(1)}</button>`).join('')}
-    </div>
-    <div class="table-wrapper">
-      <table class="data-table">
-        <thead><tr>
-          <th>Patient</th><th>Caretaker</th><th>Type</th><th>Period</th><th>Amount</th><th>Status</th><th>Actions</th>
-        </tr></thead>
-        <tbody id="bookings-tbody">
-          ${list.length ? list.map(b=>`
-          <tr id="row-${b.id}">
-            <td><div class="font-semibold text-sm">${b.patientName||'-'}</div></td>
-            <td><div class="font-semibold text-sm">${b.caretakerName||'-'}</div></td>
-            <td><span class="capitalize text-sm">${b.type}</span></td>
-            <td><div class="text-xs text-gray-600">${b.startDate}${b.endDate&&b.endDate!==b.startDate?' → '+b.endDate:''}</div></td>
-            <td><div class="font-bold text-sm">${fmtCurrency(b.totalAmount)}</div><div class="text-xs ${b.isPaid?'text-green-600':'text-red-500'}">${b.isPaid?'Paid':'Unpaid'}</div></td>
-            <td>${badge(b.status)}</td>
-            <td>
-              <div class="flex gap-1">
-                ${b.status==='pending'&&State.user?.role==='caretaker'?`<button onclick="updateBookingStatus('${b.id}','accepted')" class="btn btn-success btn-sm" title="Accept"><i class="fas fa-check"></i></button><button onclick="updateBookingStatus('${b.id}','cancelled')" class="btn btn-danger btn-sm" title="Decline"><i class="fas fa-times"></i></button>`:''}
-                ${b.status==='accepted'?`<button onclick="updateBookingStatus('${b.id}','ongoing')" class="btn btn-primary btn-sm">Start</button>`:''}
-                ${b.status==='ongoing'?`<button onclick="updateBookingStatus('${b.id}','completed')" class="btn btn-success btn-sm">Complete</button>`:''}
-                ${!b.isPaid&&b.status!=='cancelled'?`<button onclick="simulatePayment('${b.id}')" class="btn btn-sm" style="background:#f97316;color:#fff"><i class="fas fa-credit-card mr-1"></i>Pay</button>`:''}
+  el.innerHTML = `
+  <div class="max-w-screen-xl mx-auto px-4 py-6">
+    <div class="flex gap-6">
+      ${sidebar(role === 'caretaker' ? [{page:'caretaker-dashboard',icon:'fa-home',label:'Dashboard'},{page:'bookings',icon:'fa-calendar-check',label:'Bookings'},{page:'profile',icon:'fa-user',label:'Profile'}] : familyLinks())}
+      <div class="flex-1 min-w-0">
+        ${mobileNav(familyLinks())}
+        <div class="flex items-center justify-between mb-6">
+          <h2 class="text-xl font-bold text-gray-900">My Bookings</h2>
+          ${role !== 'caretaker' ? `<button onclick="showPage('new-booking')" class="bg-blue-600 hover:bg-blue-700 text-white px-4 py-2 rounded-xl text-sm font-medium flex items-center gap-2 transition"><i class="fas fa-plus"></i> New Booking</button>` : ''}
+        </div>
+
+        <!-- Summary -->
+        <div class="grid grid-cols-2 sm:grid-cols-4 gap-4 mb-6">
+          ${[
+            ['All', data.length, 'gray'],
+            ['Pending', data.filter(b=>b.status==='pending').length, 'yellow'],
+            ['Ongoing', data.filter(b=>['accepted','ongoing'].includes(b.status)).length, 'green'],
+            ['Completed', data.filter(b=>b.status==='completed').length, 'blue']
+          ].map(([l,n,c]) => `<div class="bg-white rounded-xl p-4 shadow-sm border border-gray-100 text-center"><div class="text-2xl font-bold text-${c}-600">${n}</div><div class="text-xs text-gray-500 mt-1">${l}</div></div>`).join('')}
+        </div>
+
+        <div class="space-y-4">
+          ${data.length ? data.map(b => `
+            <div class="bg-white rounded-2xl shadow-sm border border-gray-100 p-5 md:p-6 hover:shadow-md transition">
+              <div class="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
+                <div class="flex-1">
+                  <div class="flex items-center gap-3 flex-wrap mb-2">
+                    ${badge(b.status)}
+                    <span class="text-xs text-gray-500 bg-gray-100 px-2 py-0.5 rounded-full">${bookingCategoryLabel(b.bookingCategory)}</span>
+                    ${b.caretakerGender ? genderBadge(b.caretakerGender) : ''}
+                  </div>
+                  <div class="font-bold text-gray-900">${b.caretakerName || 'Caretaker'}</div>
+                  <div class="text-sm text-gray-500 mt-1">${fmtDate(b.startDate)} ${b.endDate !== b.startDate ? '→ ' + fmtDate(b.endDate) : ''} ${b.startTime ? '• ' + b.startTime + ' – ' + b.endTime : ''}</div>
+                  ${b.notes ? `<div class="text-xs text-gray-400 mt-1 truncate max-w-md">${b.notes}</div>` : ''}
+                </div>
+                <div class="text-right">
+                  <div class="text-xl font-bold text-gray-900">${rupee(b.totalAmount)}</div>
+                  <div class="text-xs text-green-600 font-medium">Caretaker earns: ${rupee(b.caretakerEarnings)}</div>
+                  <div class="text-xs text-red-500">Platform fee: ${rupee(b.commissionAmount)}</div>
+                  <div class="mt-2">
+                    ${b.isPaid ? '<span class="text-xs text-green-600 font-semibold"><i class="fas fa-check-circle mr-1"></i>Paid</span>' : '<span class="text-xs text-orange-500 font-semibold"><i class="fas fa-clock mr-1"></i>Unpaid</span>'}
+                  </div>
+                </div>
               </div>
-            </td>
-          </tr>`).join('') : '<tr><td colspan="7" class="text-center py-10 text-gray-400">No bookings found</td></tr>'}
-        </tbody>
-      </table>
+              ${b.status === 'pending' && role === 'caretaker' ? `
+                <div class="flex gap-2 mt-4 pt-4 border-t border-gray-100">
+                  <button onclick="updateBookingStatus('${b.id}','accepted')" class="flex-1 bg-green-600 hover:bg-green-700 text-white text-sm font-semibold py-2 rounded-xl transition">Accept</button>
+                  <button onclick="updateBookingStatus('${b.id}','cancelled')" class="flex-1 border border-red-200 text-red-600 hover:bg-red-50 text-sm font-semibold py-2 rounded-xl transition">Decline</button>
+                </div>
+              ` : ''}
+              ${b.status === 'accepted' && role === 'caretaker' ? `
+                <div class="flex gap-2 mt-4 pt-4 border-t border-gray-100">
+                  <button onclick="updateBookingStatus('${b.id}','ongoing')" class="flex-1 bg-blue-600 hover:bg-blue-700 text-white text-sm font-semibold py-2 rounded-xl transition">Mark Started</button>
+                </div>
+              ` : ''}
+              ${b.status === 'ongoing' && role === 'caretaker' ? `
+                <div class="flex gap-2 mt-4 pt-4 border-t border-gray-100">
+                  <button onclick="updateBookingStatus('${b.id}','completed')" class="flex-1 bg-purple-600 hover:bg-purple-700 text-white text-sm font-semibold py-2 rounded-xl transition">Mark Completed</button>
+                </div>
+              ` : ''}
+            </div>
+          `).join('') : '<div class="bg-white rounded-2xl p-12 text-center shadow-sm border border-gray-100"><i class="fas fa-calendar-times text-4xl text-gray-300 mb-4"></i><p class="text-gray-500">No bookings yet</p><button onclick="showPage(\'new-booking\')" class="mt-4 bg-blue-600 text-white px-6 py-2 rounded-xl text-sm font-medium">Book a Caretaker</button></div>'}
+        </div>
+      </div>
     </div>
   </div>`;
-  window._allBookings = list;
-}
-
-function filterBookingsByStatus(status) {
-  document.querySelectorAll('.tab-btn').forEach(b => { b.classList.remove('btn-primary'); b.classList.add('btn-ghost'); });
-  document.getElementById('tab-' + status)?.classList.replace('btn-ghost','btn-primary');
-  const list = status === 'all' ? window._allBookings : (window._allBookings||[]).filter(b => b.status === status);
-  const tbody = document.getElementById('bookings-tbody');
-  if (tbody) tbody.innerHTML = list.map(b=>`<tr><td>${b.patientName||'-'}</td><td>${b.caretakerName||'-'}</td><td>${b.type}</td><td class="text-xs">${b.startDate}</td><td>${fmtCurrency(b.totalAmount)}</td><td>${badge(b.status)}</td><td>${b.isPaid?'<span class="text-green-600 text-xs">Paid</span>':'<span class="text-red-500 text-xs">Unpaid</span>'}</td></tr>`).join('') || '<tr><td colspan="7" class="text-center py-8 text-gray-400">No bookings</td></tr>';
 }
 
 async function updateBookingStatus(id, status) {
   const res = await API.put('/bookings/' + id + '/status', { status });
-  if (res.success) { toast('Booking ' + status, 'success'); showPage('bookings'); }
-  else toast(res.message, 'error');
-}
-
-async function simulatePayment(bookingId) {
-  const res = await API.post('/payments/create-order', { bookingId, userId: State.user.id, amount: 1500 });
   if (res.success) {
-    const vres = await API.post('/payments/verify', { paymentId: res.data.paymentId, method: 'upi' });
-    if (vres.success) { toast('Payment successful via UPI!', 'success'); showPage('bookings'); }
-  }
-}
-
-// ── HEALTH LOGS ────────────────────────────────────────────────
-async function renderHealthLogs() {
-  const patientId = 'p001';
-  const [logsRes, trendsRes, summaryRes] = await Promise.all([
-    API.get('/health?patientId=' + patientId),
-    API.get('/health/trends/' + patientId),
-    API.get('/health/summary/' + patientId)
-  ]);
-  const logs = logsRes.data || [];
-  const trends = trendsRes.data?.trends;
-  const summary = summaryRes.data;
-
-  document.getElementById('page-content').innerHTML = `
-  <div class="page p-6 max-w-6xl mx-auto">
-    <div class="flex items-center justify-between mb-6">
-      <div><h1 class="text-2xl font-poppins font-bold text-gray-900">Health Monitoring</h1>
-      <p class="text-gray-500 text-sm">Patient vitals history & trend analysis</p></div>
-      <button onclick="openLogVitalsModal()" class="btn btn-primary btn-sm"><i class="fas fa-plus mr-1"></i>Log Vitals</button>
-    </div>
-
-    <!-- Summary Cards -->
-    ${summary ? `
-    <div class="grid grid-cols-2 md:grid-cols-4 gap-4 mb-6">
-      <div class="vital-card"><div class="vital-icon">🩸</div><div class="vital-value">${summary.latest.bp}</div><div class="vital-label">Latest BP</div></div>
-      <div class="vital-card"><div class="vital-icon">🧪</div><div class="vital-value">${summary.latest.sugar}</div><div class="vital-label">Latest Sugar</div></div>
-      <div class="vital-card"><div class="vital-icon">💓</div><div class="vital-value">${summary.latest.pulse}</div><div class="vital-label">Latest Pulse</div></div>
-      <div class="vital-card vital-normal"><div class="vital-icon">📊</div><div class="vital-value">${summary.totalLogs}</div><div class="vital-label">Total Logs</div></div>
-    </div>` : ''}
-
-    <!-- Trend Charts -->
-    <div class="grid md:grid-cols-2 gap-5 mb-6">
-      <div class="card p-5">
-        <h3 class="font-bold text-gray-900 mb-4"><i class="fas fa-chart-line mr-2 text-blue-600"></i>Blood Pressure (14 days)</h3>
-        <canvas id="bpChart" height="200"></canvas>
-      </div>
-      <div class="card p-5">
-        <h3 class="font-bold text-gray-900 mb-4"><i class="fas fa-chart-line mr-2 text-orange-500"></i>Blood Sugar (14 days)</h3>
-        <canvas id="sugarChart" height="200"></canvas>
-      </div>
-    </div>
-
-    <!-- Logs Table -->
-    <div class="table-wrapper">
-      <div class="flex items-center justify-between p-4 border-b border-gray-100">
-        <h3 class="font-bold text-gray-900">Vital Logs History</h3>
-        <span class="text-xs text-gray-500">${logs.length} records</span>
-      </div>
-      <table class="data-table">
-        <thead><tr><th>Date</th><th>BP</th><th>Sugar</th><th>Pulse</th><th>Temp</th><th>O₂ Sat</th><th>Notes</th></tr></thead>
-        <tbody>
-          ${logs.map(l=>`
-          <tr>
-            <td class="text-sm font-medium">${l.date}</td>
-            <td><span class="${getBPColorClass(l.bp)} px-2 py-0.5 rounded-lg text-xs font-bold">${l.bp}</span></td>
-            <td><span class="${getSugarColorClass(l.sugar)} px-2 py-0.5 rounded-lg text-xs font-bold">${l.sugar}</span></td>
-            <td>${l.pulse}</td>
-            <td>${l.temperature ? l.temperature+'°F' : '-'}</td>
-            <td>${l.oxygenSaturation ? l.oxygenSaturation+'%' : '-'}</td>
-            <td class="text-xs text-gray-500 max-w-xs truncate">${l.notes||'-'}</td>
-          </tr>`).join('')}
-        </tbody>
-      </table>
-    </div>
-  </div>`;
-
-  if (trends && trends.labels.length) {
-    setTimeout(() => {
-      new Chart(document.getElementById('bpChart'), { type:'line', data:{ labels:trends.labels.map(d=>d.substring(5)), datasets:[
-        {label:'Systolic',data:trends.bp_systolic,borderColor:'#ef4444',backgroundColor:'rgba(239,68,68,.1)',tension:.4,fill:true},
-        {label:'Diastolic',data:trends.bp_diastolic,borderColor:'#3b82f6',backgroundColor:'rgba(59,130,246,.1)',tension:.4,fill:true}
-      ]}, options:{responsive:true,plugins:{legend:{position:'top'}},scales:{y:{beginAtZero:false}}} });
-      new Chart(document.getElementById('sugarChart'), { type:'line', data:{ labels:trends.labels.map(d=>d.substring(5)), datasets:[
-        {label:'Blood Sugar (mg/dL)',data:trends.sugar,borderColor:'#f97316',backgroundColor:'rgba(249,115,22,.1)',tension:.4,fill:true}
-      ]}, options:{responsive:true,plugins:{legend:{position:'top'}},scales:{y:{beginAtZero:false}}} });
-    }, 100);
-  }
-}
-
-function openLogVitalsModal() {
-  const modal = document.createElement('div');
-  modal.className = 'modal-overlay';
-  modal.innerHTML = `
-  <div class="modal">
-    <div class="modal-header"><h2 class="text-xl font-bold">Log Patient Vitals</h2><button onclick="this.closest('.modal-overlay').remove()" class="p-2 hover:bg-gray-100 rounded-lg text-gray-400">✕</button></div>
-    <div class="modal-body">
-      <form onsubmit="submitHealthLog(event)">
-        <div class="grid grid-cols-2 gap-3 mb-3">
-          <div class="form-group"><label class="form-label">BP *</label><input name="bp" class="form-control" placeholder="120/80" required /></div>
-          <div class="form-group"><label class="form-label">Sugar (mg/dL) *</label><input name="sugar" type="number" class="form-control" placeholder="110" required /></div>
-          <div class="form-group"><label class="form-label">Pulse (bpm) *</label><input name="pulse" type="number" class="form-control" placeholder="72" required /></div>
-          <div class="form-group"><label class="form-label">Temperature (°F)</label><input name="temperature" type="number" step="0.1" class="form-control" placeholder="98.6" /></div>
-          <div class="form-group"><label class="form-label">O₂ Saturation (%)</label><input name="oxygenSaturation" type="number" class="form-control" placeholder="98" /></div>
-          <div class="form-group"><label class="form-label">Weight (kg)</label><input name="weight" type="number" step="0.1" class="form-control" placeholder="70" /></div>
-        </div>
-        <div class="form-group mb-4"><label class="form-label">Notes</label><textarea name="notes" class="form-control" rows="2" placeholder="Patient's condition..."></textarea></div>
-        <button type="submit" class="btn btn-primary w-full"><i class="fas fa-save mr-1"></i>Save Vitals</button>
-      </form>
-    </div>
-  </div>`;
-  document.body.appendChild(modal);
-}
-
-async function submitHealthLog(e) {
-  e.preventDefault();
-  const form = e.target;
-  const body = {
-    patientId: 'p001', caretakerId: State.user?.id,
-    bp: form.bp.value, sugar: form.sugar.value,
-    pulse: form.pulse.value, temperature: form.temperature?.value,
-    oxygenSaturation: form.oxygenSaturation?.value,
-    weight: form.weight?.value, notes: form.notes?.value
-  };
-  const res = await API.post('/health', body);
-  const overlay = form.closest('.modal-overlay');
-  if (overlay) overlay.remove();
-  if (res.success) {
-    if (res.alerts?.length) toast('⚠️ Alert: ' + res.alerts[0], 'warning');
-    else toast('Vitals logged successfully!', 'success');
-    showPage('health-logs');
+    toast('Booking ' + status + '!', 'success');
+    showPage('bookings');
   } else toast(res.message, 'error');
 }
+window.updateBookingStatus = updateBookingStatus;
 
-// ── EMERGENCY ────────────────────────────────────────────────
-async function renderEmergency() {
-  const res = await API.get('/emergency');
-  const list = res.data || [];
-  document.getElementById('page-content').innerHTML = `
-  <div class="page p-6 max-w-5xl mx-auto">
-    <div class="flex items-center justify-between mb-6">
-      <div><h1 class="text-2xl font-poppins font-bold text-gray-900">Emergency Center</h1>
-      <p class="text-gray-500 text-sm">SOS alerts and emergency management</p></div>
-    </div>
+// ─────────────────────────────────────────────────────────────
+// PAYMENTS PAGE
+// ─────────────────────────────────────────────────────────────
+async function renderPayments(el) {
+  const [payRes, planRes] = await Promise.all([
+    API.get('/payments?userId=' + State.user?.id),
+    API.get('/payments/plans')
+  ]);
+  const pmts = payRes.data || [];
+  const plans = planRes.data || [];
 
-    <!-- SOS Panel -->
-    <div class="emergency-banner mb-6">
-      <div class="flex flex-col md:flex-row items-center justify-between gap-4">
-        <div>
-          <h2 class="text-xl font-bold mb-1">🚨 Emergency SOS</h2>
-          <p class="text-red-200 text-sm">Press the SOS button to instantly alert all emergency contacts — family, doctor & nearest caretakers.</p>
+  el.innerHTML = `
+  <div class="max-w-screen-xl mx-auto px-4 py-6">
+    <div class="flex gap-6">
+      ${sidebar(familyLinks())}
+      <div class="flex-1 min-w-0">
+        ${mobileNav(familyLinks())}
+        <h2 class="text-xl font-bold text-gray-900 mb-6">Payments & Billing</h2>
+
+        <!-- Commission info banner -->
+        <div class="bg-blue-50 border border-blue-200 rounded-2xl p-5 mb-6">
+          <div class="flex items-center gap-3">
+            <div class="w-10 h-10 bg-blue-100 rounded-xl flex items-center justify-center"><i class="fas fa-percent text-blue-600"></i></div>
+            <div>
+              <div class="font-bold text-blue-900">Transparent 10% Platform Fee</div>
+              <div class="text-sm text-blue-700">CareConnect charges 10% on caretaker bookings. Your caretaker receives 90% of what you pay.</div>
+            </div>
+          </div>
         </div>
-        <button onclick="triggerEmergency()" class="sos-btn flex-shrink-0">
-          <i class="fas fa-exclamation-triangle text-2xl"></i>
-        </button>
+
+        <!-- Subscription Plans -->
+        <div class="bg-white rounded-2xl shadow-sm border border-gray-100 p-6 mb-6">
+          <h3 class="font-bold text-gray-900 mb-4">Subscription Plans</h3>
+          <div class="grid sm:grid-cols-3 gap-4">
+            ${plans.map(p => `
+              <div class="border-2 ${p.type==='premium'?'border-green-400':'border-gray-200'} rounded-2xl p-5">
+                <div class="font-bold text-gray-900 mb-1">${p.name}</div>
+                <div class="text-2xl font-poppins font-bold text-${p.type==='premium'?'green':'blue'}-600 mb-3">${rupee(p.price)}<span class="text-sm text-gray-400 font-normal">/${p.duration}</span></div>
+                <ul class="space-y-1 mb-4">
+                  ${(p.features||[]).map(f=>`<li class="text-xs text-gray-600 flex items-center gap-1"><i class="fas fa-check text-green-500 flex-shrink-0"></i>${f}</li>`).join('')}
+                </ul>
+                <button onclick="subscribePlan('${p.id}','${p.type}',${p.price})" class="w-full py-2 rounded-xl text-sm font-semibold border-2 border-${p.type==='premium'?'green':'blue'}-500 text-${p.type==='premium'?'green':'blue'}-600 hover:bg-${p.type==='premium'?'green':'blue'}-50 transition">
+                  Subscribe
+                </button>
+              </div>
+            `).join('')}
+          </div>
+        </div>
+
+        <!-- Transaction History -->
+        <div class="bg-white rounded-2xl shadow-sm border border-gray-100 p-6">
+          <h3 class="font-bold text-gray-900 mb-4">Transaction History</h3>
+          <div class="space-y-4">
+            ${pmts.length ? pmts.map(p => `
+              <div class="p-4 bg-gray-50 rounded-xl border border-gray-100">
+                <div class="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
+                  <div>
+                    <div class="font-medium text-gray-900 text-sm">${p.description}</div>
+                    <div class="text-xs text-gray-400 mt-0.5">${fmtDate(p.createdAt)} · ${p.method?.toUpperCase() || 'UPI'}</div>
+                  </div>
+                  <div class="text-right">
+                    ${badge(p.status)}
+                    <div class="text-lg font-bold text-gray-900 mt-1">${rupee(p.amount)}</div>
+                  </div>
+                </div>
+                ${p.bookingId ? `
+                  <div class="mt-3 pt-3 border-t border-gray-200 grid grid-cols-3 gap-2 text-xs">
+                    <div class="bg-white rounded-lg p-2 text-center"><div class="font-semibold text-gray-800">${rupee(p.amount)}</div><div class="text-gray-500">Total Billed</div></div>
+                    <div class="bg-red-50 rounded-lg p-2 text-center"><div class="font-semibold text-red-600">-${rupee(p.commissionAmount)}</div><div class="text-gray-500">Platform 10%</div></div>
+                    <div class="bg-green-50 rounded-lg p-2 text-center"><div class="font-semibold text-green-600">${rupee(p.caretakerEarnings)}</div><div class="text-gray-500">Caretaker 90%</div></div>
+                  </div>
+                ` : '<div class="mt-2 text-xs text-gray-400"><i class="fas fa-info-circle mr-1"></i>Subscription payment — no commission applied</div>'}
+              </div>
+            `).join('') : '<p class="text-gray-400 text-sm text-center py-4">No transactions yet</p>'}
+          </div>
+        </div>
       </div>
     </div>
+  </div>`;
+}
 
-    <!-- Emergency Logs -->
-    <div class="card p-5">
-      <h3 class="font-bold text-gray-900 mb-4"><i class="fas fa-history mr-2 text-red-500"></i>Emergency History (${list.length})</h3>
-      ${list.length ? list.map(e=>`
-      <div class="p-4 rounded-xl border ${e.status==='active'?'border-red-200 bg-red-50':e.status==='acknowledged'?'border-yellow-200 bg-yellow-50':'border-green-100 bg-green-50'} mb-3">
-        <div class="flex items-start justify-between">
-          <div>
-            <div class="flex items-center gap-2 mb-1">
-              <span class="font-bold text-sm capitalize">${e.type.replace('_',' ')}</span>
-              ${badge(e.status)}
-            </div>
-            <div class="text-xs text-gray-500">${e.notes}</div>
-            <div class="text-xs text-gray-400 mt-1">${new Date(e.createdAt).toLocaleString('en-IN')} • ${e.notifiedContacts.length} contacts notified</div>
-            ${e.resolvedAt ? `<div class="text-xs text-green-600 mt-1">✓ Resolved: ${new Date(e.resolvedAt).toLocaleString('en-IN')}</div>` : ''}
-          </div>
-          ${e.status==='active'?`<button onclick="resolveEmergency('${e.id}')" class="btn btn-success btn-sm">Resolve</button>`:
-            e.status==='acknowledged'?`<button onclick="resolveEmergency('${e.id}')" class="btn btn-primary btn-sm">Mark Resolved</button>`:''}
+async function subscribePlan(planId, type, price) {
+  const res = await API.post('/payments/create-order', {
+    amount: price, userId: State.user?.id, plan: type,
+    description: 'CareConnect Plan Subscription'
+  });
+  if (res.success) {
+    toast('Subscription order created! Razorpay payment would open here (Demo)', 'success');
+    // In production: open Razorpay checkout
+  } else toast(res.message, 'error');
+}
+window.subscribePlan = subscribePlan;
+
+function renderPaymentDetails(el, params) { renderPayments(el); }
+
+// ─────────────────────────────────────────────────────────────
+// HEALTH LOGS
+// ─────────────────────────────────────────────────────────────
+async function renderHealthLogs(el) {
+  const res = await API.get('/health?patientId=p001&limit=10');
+  const logs = res.data || [];
+
+  el.innerHTML = `
+  <div class="max-w-screen-xl mx-auto px-4 py-6">
+    <div class="flex gap-6">
+      ${sidebar(familyLinks())}
+      <div class="flex-1 min-w-0">
+        ${mobileNav(familyLinks())}
+        <div class="flex items-center justify-between mb-6">
+          <h2 class="text-xl font-bold text-gray-900">Health Monitoring</h2>
+          <button onclick="addHealthLog()" class="bg-red-500 hover:bg-red-600 text-white px-4 py-2 rounded-xl text-sm font-medium flex items-center gap-2 transition"><i class="fas fa-plus"></i> Add Log</button>
         </div>
-      </div>`).join('') : '<div class="text-center py-8 text-gray-400"><i class="fas fa-check-circle text-3xl mb-2 block text-green-400"></i>No emergency alerts. Stay safe!</div>'}
+
+        <!-- Latest Vitals -->
+        ${logs.length ? (() => {
+          const h = logs[0];
+          return `
+          <div class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-4 mb-6">
+            ${[
+              ['fa-heart','red','Blood Pressure',h.bp,'mmHg'],
+              ['fa-tint','orange','Blood Sugar',h.sugar,'mg/dL'],
+              ['fa-heartbeat','blue','Pulse Rate',h.pulse,'bpm'],
+              ['fa-thermometer-half','yellow','Temperature',h.temperature,'°F'],
+              ['fa-weight','green','Weight',h.weight,'kg'],
+              ['fa-lungs','cyan','Oxygen Sat',h.oxygenSaturation,'%']
+            ].map(([ic,col,l,v,u]) => `
+              <div class="bg-white rounded-2xl p-4 shadow-sm border border-gray-100 text-center">
+                <i class="fas ${ic} text-${col}-500 text-lg mb-2"></i>
+                <div class="font-bold text-gray-900 text-lg">${v || '—'}</div>
+                <div class="text-xs text-gray-400">${u}</div>
+                <div class="text-xs text-gray-600 mt-1">${l}</div>
+              </div>
+            `).join('')}
+          </div>`;
+        })() : ''}
+
+        <!-- Chart placeholder -->
+        <div class="bg-white rounded-2xl p-6 shadow-sm border border-gray-100 mb-6">
+          <h3 class="font-bold text-gray-900 mb-4">Vitals Trend (Last 7 Days)</h3>
+          <canvas id="health-chart" height="100"></canvas>
+        </div>
+
+        <!-- Log Table -->
+        <div class="bg-white rounded-2xl shadow-sm border border-gray-100 p-6">
+          <h3 class="font-bold text-gray-900 mb-4">Health Log History</h3>
+          <div class="overflow-x-auto">
+            <table class="w-full text-sm">
+              <thead><tr class="border-b border-gray-100">${['Date','BP','Sugar','Pulse','Temp','SpO₂','Notes'].map(h=>`<th class="text-left py-2 px-3 text-gray-500 font-medium text-xs">${h}</th>`).join('')}</tr></thead>
+              <tbody>
+                ${logs.map(h => `
+                  <tr class="border-b border-gray-50 hover:bg-gray-50">
+                    <td class="py-2.5 px-3 font-medium text-gray-700">${fmtDate(h.date)}</td>
+                    <td class="py-2.5 px-3">${h.bp}</td>
+                    <td class="py-2.5 px-3">${h.sugar} mg/dL</td>
+                    <td class="py-2.5 px-3">${h.pulse} bpm</td>
+                    <td class="py-2.5 px-3">${h.temperature || '—'}°F</td>
+                    <td class="py-2.5 px-3">${h.oxygenSaturation || '—'}%</td>
+                    <td class="py-2.5 px-3 text-xs text-gray-500 max-w-xs truncate">${h.notes}</td>
+                  </tr>
+                `).join('')}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>`;
+
+  // Render chart
+  setTimeout(() => {
+    const canvas = document.getElementById('health-chart');
+    if (!canvas || !window.Chart) return;
+    const labels = logs.slice(0,7).map(h => h.date.slice(5)).reverse();
+    const sugars = logs.slice(0,7).map(h => h.sugar).reverse();
+    const pulses = logs.slice(0,7).map(h => h.pulse).reverse();
+    new Chart(canvas, {
+      type: 'line',
+      data: {
+        labels,
+        datasets: [
+          { label: 'Sugar (mg/dL)', data: sugars, borderColor: '#f97316', backgroundColor: 'rgba(249,115,22,0.1)', tension: 0.4, fill: true },
+          { label: 'Pulse (bpm)', data: pulses, borderColor: '#3b82f6', backgroundColor: 'rgba(59,130,246,0.1)', tension: 0.4, fill: true }
+        ]
+      },
+      options: { responsive: true, plugins: { legend: { position: 'top' } }, scales: { y: { beginAtZero: false } } }
+    });
+  }, 200);
+}
+
+async function addHealthLog() {
+  const bp = prompt('Enter BP (e.g., 130/80):');
+  const sugar = prompt('Enter blood sugar (mg/dL):');
+  const pulse = prompt('Enter pulse (bpm):');
+  if (!bp || !sugar || !pulse) return;
+  const res = await API.post('/health', {
+    patientId: 'p001', caretakerId: State.user?.id,
+    bp, sugar: parseFloat(sugar), pulse: parseFloat(pulse),
+    notes: 'Manual entry', date: new Date().toISOString().split('T')[0]
+  });
+  if (res.success) { toast('Health log added!', 'success'); showPage('health-logs'); }
+  else toast(res.message, 'error');
+}
+window.addHealthLog = addHealthLog;
+
+// ─────────────────────────────────────────────────────────────
+// EMERGENCY
+// ─────────────────────────────────────────────────────────────
+async function renderEmergency(el) {
+  const res = await API.get('/emergency?patientId=p001');
+  const logs = res.data || [];
+  el.innerHTML = `
+  <div class="max-w-screen-xl mx-auto px-4 py-6">
+    <div class="flex gap-6">
+      ${sidebar(familyLinks())}
+      <div class="flex-1 min-w-0">
+        ${mobileNav(familyLinks())}
+        <!-- SOS Card -->
+        <div class="bg-gradient-to-br from-red-600 to-red-800 text-white rounded-2xl p-8 text-center mb-6">
+          <div class="w-20 h-20 bg-white/20 rounded-full flex items-center justify-center mx-auto mb-4 ring-4 ring-white/30">
+            <i class="fas fa-exclamation-triangle text-3xl"></i>
+          </div>
+          <h2 class="text-2xl font-poppins font-bold mb-2">Emergency SOS</h2>
+          <p class="text-red-200 mb-6">Immediately alerts family, doctor & nearest caretakers</p>
+          <button onclick="triggerEmergency()" class="bg-white text-red-700 hover:bg-red-50 font-bold text-lg px-10 py-4 rounded-2xl transition animate-pulse shadow-lg">
+            <i class="fas fa-phone-alt mr-2"></i> TRIGGER SOS ALERT
+          </button>
+          <p class="text-red-300 text-xs mt-4">Or call: <strong>112</strong> | Ambulance: <strong>102</strong></p>
+        </div>
+
+        <div class="grid sm:grid-cols-3 gap-4 mb-6">
+          ${[['fa-clock','orange','Active',logs.filter(l=>l.status==='active').length],['fa-check','green','Resolved',logs.filter(l=>l.status==='resolved').length],['fa-history','blue','Total',logs.length]].map(([ic,col,l,n])=>`
+            <div class="bg-white rounded-2xl p-5 shadow-sm border border-gray-100 text-center">
+              <i class="fas ${ic} text-${col}-500 text-xl mb-2"></i>
+              <div class="text-2xl font-bold text-gray-900">${n}</div>
+              <div class="text-sm text-gray-500">${l} Emergencies</div>
+            </div>
+          `).join('')}
+        </div>
+
+        <div class="bg-white rounded-2xl shadow-sm border border-gray-100 p-6">
+          <h3 class="font-bold text-gray-900 mb-4">Emergency Log History</h3>
+          <div class="space-y-4">
+            ${logs.map(l => `
+              <div class="p-4 bg-gray-50 rounded-xl border-l-4 border-${l.status==='active'?'red':l.status==='resolved'?'green':'orange'}-500">
+                <div class="flex items-start justify-between">
+                  <div>
+                    <span class="font-bold text-gray-900 capitalize">${l.type?.replace(/_/g,' ')}</span>
+                    ${badge(l.status)}
+                    <div class="text-sm text-gray-600 mt-1">${l.notes}</div>
+                    <div class="text-xs text-gray-400 mt-1">${fmtDate(l.createdAt)} ${l.resolvedAt ? '→ Resolved: ' + fmtDate(l.resolvedAt) : ''}</div>
+                  </div>
+                  ${l.status === 'active' ? `<button onclick="resolveEmergency('${l.id}')" class="bg-green-500 hover:bg-green-600 text-white text-xs px-3 py-1.5 rounded-lg font-semibold transition">Resolve</button>` : ''}
+                </div>
+              </div>
+            `).join('') || '<p class="text-gray-400 text-sm text-center py-4">No emergency events. Stay safe!</p>'}
+          </div>
+        </div>
+      </div>
     </div>
   </div>`;
 }
 
 async function triggerEmergency() {
-  const result = await Swal.fire({
-    title: '🚨 Trigger SOS Alert?',
-    text: 'This will immediately notify all your emergency contacts — doctor, caretakers and family members.',
-    icon: 'warning',
-    showCancelButton: true,
-    confirmButtonColor: '#dc2626',
-    cancelButtonColor: '#64748b',
-    confirmButtonText: 'Yes, Send SOS!',
-    cancelButtonText: 'Cancel'
+  if (!State.user) { toast('Please login first', 'warning'); return; }
+  if (!confirm('Trigger Emergency SOS? This will alert all contacts immediately!')) return;
+  const res = await API.post('/emergency', {
+    patientId: 'p001', triggeredBy: State.user.id,
+    type: 'sos', notes: 'SOS triggered by ' + State.user.name,
+    location: { lat: 19.0896, lng: 72.8495 }
   });
-  if (!result.isConfirmed) return;
-  const res = await API.post('/emergency/sos', {
-    patientId: 'p001',
-    triggeredBy: State.user?.id || 'u002',
-    location: { lat: 19.0760, lng: 72.8777 },
-    notes: 'SOS triggered via app'
-  });
-  if (res.success) {
-    toast(`🚨 SOS sent! ${res.notified} contacts notified.`, 'error');
-    loadNotifications();
-  } else toast('Failed to send SOS', 'error');
+  if (res.success) toast('🚨 SOS Alert sent! Help is on the way!', 'error');
+  else toast('SOS triggered (demo)', 'warning');
 }
+window.triggerEmergency = triggerEmergency;
 
 async function resolveEmergency(id) {
-  const res = await API.put('/emergency/' + id + '/resolve', { notes: 'Resolved via dashboard' });
-  if (res.success) { toast('Emergency resolved', 'success'); showPage('emergency'); }
+  await API.put('/emergency/' + id + '/resolve', { status: 'resolved' });
+  toast('Emergency resolved', 'success');
+  showPage('emergency');
 }
+window.resolveEmergency = resolveEmergency;
 
-// ── MEDICINES ────────────────────────────────────────────────
-async function renderMedicines() {
+// ─────────────────────────────────────────────────────────────
+// MEDICINES
+// ─────────────────────────────────────────────────────────────
+async function renderMedicines(el) {
   const res = await API.get('/medicines?patientId=p001');
-  const list = res.data || [];
-  document.getElementById('page-content').innerHTML = `
-  <div class="page p-6 max-w-5xl mx-auto">
-    <div class="flex items-center justify-between mb-6">
-      <div><h1 class="text-2xl font-poppins font-bold text-gray-900">Medicine Tracker</h1>
-      <p class="text-gray-500 text-sm">${list.filter(m=>m.isActive).length} active prescriptions</p></div>
-      <button onclick="openAddMedicineModal()" class="btn btn-primary btn-sm"><i class="fas fa-plus mr-1"></i>Add Medicine</button>
-    </div>
-    <div class="grid md:grid-cols-2 gap-4">
-      ${list.map(m=>`
-      <div class="med-card ${m.isActive?'':'opacity-60'}">
-        <div class="flex items-start justify-between mb-3">
-          <div>
-            <div class="font-bold text-gray-900">${m.name}</div>
-            <div class="text-xs text-gray-500">${m.dosage} • ${m.frequency.replace(/_/g,' ')}</div>
-          </div>
-          <div class="flex items-center gap-2">
-            ${m.isActive?'<span class="badge badge-approved">Active</span>':'<span class="badge badge-cancelled">Inactive</span>'}
-            ${State.user?.role!=='patient'?`<button onclick="deleteMedicine('${m.id}')" class="p-1 hover:bg-red-100 rounded text-red-400"><i class="fas fa-trash-alt text-xs"></i></button>`:''}
-          </div>
+  const meds = res.data || [];
+  el.innerHTML = `
+  <div class="max-w-screen-xl mx-auto px-4 py-6">
+    <div class="flex gap-6">
+      ${sidebar(familyLinks())}
+      <div class="flex-1 min-w-0">
+        ${mobileNav(familyLinks())}
+        <div class="flex items-center justify-between mb-6">
+          <h2 class="text-xl font-bold text-gray-900">Medicine Reminders</h2>
+          <button onclick="addMedicine()" class="bg-purple-600 hover:bg-purple-700 text-white px-4 py-2 rounded-xl text-sm font-medium flex items-center gap-2 transition"><i class="fas fa-plus"></i> Add Medicine</button>
         </div>
-        <div class="flex flex-wrap gap-1 mb-3">
-          ${m.times.map(t=>`<span class="med-time-chip"><i class="fas fa-clock mr-1"></i>${t}</span>`).join('')}
+        <div class="grid sm:grid-cols-2 xl:grid-cols-3 gap-6">
+          ${meds.map(m => `
+            <div class="bg-white rounded-2xl shadow-sm border border-gray-100 p-5">
+              <div class="flex items-start justify-between mb-3">
+                <div class="w-10 h-10 bg-purple-100 rounded-xl flex items-center justify-center"><i class="fas fa-pills text-purple-600"></i></div>
+                <span class="px-2 py-0.5 text-xs rounded-full font-semibold ${m.isActive ? 'bg-green-100 text-green-700' : 'bg-gray-100 text-gray-500'}">${m.isActive ? 'Active' : 'Inactive'}</span>
+              </div>
+              <div class="font-bold text-gray-900 mb-1">${m.name}</div>
+              <div class="text-sm text-gray-600">${m.dosage} · ${m.frequency?.replace(/_/g,' ')}</div>
+              <div class="flex flex-wrap gap-1 mt-3">
+                ${(m.times || []).map(t => `<span class="px-2 py-0.5 bg-blue-50 text-blue-700 text-xs rounded-full"><i class="fas fa-clock mr-1"></i>${t}</span>`).join('')}
+              </div>
+              <div class="text-xs text-gray-400 mt-3">${fmtDate(m.startDate)} → ${fmtDate(m.endDate)}</div>
+              <button onclick="markMedicineTaken('${m.id}')" class="w-full mt-4 py-2 border border-green-200 text-green-600 hover:bg-green-50 rounded-xl text-sm font-medium transition"><i class="fas fa-check mr-1"></i>Mark Taken</button>
+            </div>
+          `).join('') || '<div class="col-span-full text-center py-8 text-gray-400">No medicines added</div>'}
         </div>
-        <div class="flex items-center justify-between text-xs text-gray-400">
-          <span>${m.startDate} → ${m.endDate||'Ongoing'}</span>
-          <span>Dr. prescribed</span>
-        </div>
-        ${m.isActive?`
-        <div class="flex gap-2 mt-3">
-          <button onclick="toast('${m.name} marked as taken!','success')" class="btn btn-success btn-sm flex-1"><i class="fas fa-check mr-1"></i>Taken</button>
-          <button onclick="toast('${m.name} skipped','warning')" class="btn btn-ghost btn-sm flex-1">Skip</button>
-        </div>`:''}
-      </div>`).join('')}
+      </div>
     </div>
   </div>`;
 }
 
-function openAddMedicineModal() {
-  const modal = document.createElement('div');
-  modal.className = 'modal-overlay';
-  modal.innerHTML = `
-  <div class="modal">
-    <div class="modal-header"><h2 class="text-xl font-bold">Add Medicine</h2><button onclick="this.closest('.modal-overlay').remove()" class="p-2 hover:bg-gray-100 rounded-lg text-gray-400">✕</button></div>
-    <div class="modal-body">
-      <form onsubmit="submitMedicine(event)">
-        <div class="form-group mb-3"><label class="form-label">Medicine Name *</label><input name="name" class="form-control" placeholder="e.g. Metformin 500mg" required /></div>
-        <div class="grid grid-cols-2 gap-3 mb-3">
-          <div class="form-group"><label class="form-label">Dosage *</label><input name="dosage" class="form-control" placeholder="1 tablet" required /></div>
-          <div class="form-group"><label class="form-label">Frequency</label>
-            <select name="frequency" class="form-control form-select">
-              <option value="once_daily">Once Daily</option>
-              <option value="twice_daily">Twice Daily</option>
-              <option value="thrice_daily">Thrice Daily</option>
-              <option value="as_needed">As Needed</option>
+async function markMedicineTaken(id) {
+  await API.post('/medicines/' + id + '/log', { status: 'taken', takenAt: new Date().toISOString() });
+  toast('Medicine marked as taken!', 'success');
+}
+window.markMedicineTaken = markMedicineTaken;
+
+function addMedicine() { toast('Add medicine form – coming soon (Demo mode)', 'info'); }
+window.addMedicine = addMedicine;
+
+// ─────────────────────────────────────────────────────────────
+// DOCTORS LIST
+// ─────────────────────────────────────────────────────────────
+async function renderDoctors(el) {
+  const res = await API.get('/doctors');
+  const docs = res.data || [];
+  el.innerHTML = `
+  <div class="max-w-screen-xl mx-auto px-4 py-6">
+    <div class="flex gap-6">
+      ${sidebar(familyLinks())}
+      <div class="flex-1 min-w-0">
+        ${mobileNav(familyLinks())}
+        <h2 class="text-xl font-bold text-gray-900 mb-6">Specialist Doctors</h2>
+        <div class="grid sm:grid-cols-2 xl:grid-cols-3 gap-6">
+          ${docs.filter(d=>d.isApproved).map(d => `
+            <div class="bg-white rounded-2xl shadow-sm border border-gray-100 p-6 hover:shadow-md transition">
+              <div class="flex items-start gap-4 mb-4">
+                <div class="w-14 h-14 bg-gradient-to-br from-green-400 to-teal-600 rounded-2xl flex items-center justify-center text-white text-xl font-bold flex-shrink-0">${d.name.charAt(0)}</div>
+                <div>
+                  <div class="font-bold text-gray-900">${d.name}</div>
+                  <div class="text-sm text-blue-600 font-medium">${d.specialization}</div>
+                  <div class="text-xs text-gray-500">${d.hospitalName}</div>
+                  <div class="text-yellow-500 text-sm mt-1">${stars(d.rating)} <span class="text-gray-400 text-xs">(${d.totalReviews})</span></div>
+                </div>
+              </div>
+              <div class="text-xs text-gray-500 mb-3">${d.qualification}</div>
+              <div class="flex flex-wrap gap-1 mb-4">
+                ${(d.availableSlots||[]).map(s => `<span class="px-2 py-0.5 bg-green-50 text-green-700 text-xs rounded-full">${s}</span>`).join('')}
+              </div>
+              <div class="flex items-center justify-between">
+                <div class="font-bold text-gray-900">${rupee(d.consultationFee)}<span class="text-xs text-gray-400">/consult</span></div>
+                <button onclick="bookConsultation('${d.id}')" class="bg-green-600 hover:bg-green-700 text-white text-sm font-semibold px-4 py-2 rounded-xl transition">Book</button>
+              </div>
+            </div>
+          `).join('')}
+        </div>
+      </div>
+    </div>
+  </div>`;
+}
+
+async function bookConsultation(docId) {
+  toast('Video consultation booking – Razorpay & WebRTC integration (Demo)', 'info');
+}
+window.bookConsultation = bookConsultation;
+
+// ─────────────────────────────────────────────────────────────
+// REVIEWS
+// ─────────────────────────────────────────────────────────────
+async function renderReviews(el) {
+  const res = await API.get('/reviews');
+  const reviews = res.data || [];
+  el.innerHTML = `
+  <div class="max-w-screen-xl mx-auto px-4 py-6">
+    <div class="flex gap-6">
+      ${sidebar(familyLinks())}
+      <div class="flex-1 min-w-0">
+        ${mobileNav(familyLinks())}
+        <div class="flex items-center justify-between mb-6">
+          <h2 class="text-xl font-bold text-gray-900">Ratings & Reviews</h2>
+          <button onclick="addReview()" class="bg-yellow-500 hover:bg-yellow-600 text-white px-4 py-2 rounded-xl text-sm font-medium flex items-center gap-2 transition"><i class="fas fa-star"></i> Write Review</button>
+        </div>
+        <div class="space-y-4">
+          ${reviews.map(r => `
+            <div class="bg-white rounded-2xl shadow-sm border border-gray-100 p-6">
+              <div class="flex items-start justify-between mb-3">
+                <div>
+                  <div class="font-bold text-gray-900">${r.reviewerName}</div>
+                  <div class="text-xs text-gray-500">${fmtDate(r.createdAt)} · ${r.targetType}</div>
+                </div>
+                <div class="text-yellow-400 text-lg">${stars(r.rating)}</div>
+              </div>
+              <p class="text-gray-700 text-sm leading-relaxed">"${r.comment}"</p>
+              ${r.isModerated ? '<div class="mt-2 text-xs text-green-600"><i class="fas fa-check-circle mr-1"></i>Verified review</div>' : ''}
+            </div>
+          `).join('') || '<div class="text-center py-8 text-gray-400">No reviews yet</div>'}
+        </div>
+      </div>
+    </div>
+  </div>`;
+}
+
+function addReview() { toast('Review submission – available after completing a booking (Demo)', 'info'); }
+window.addReview = addReview;
+
+// ─────────────────────────────────────────────────────────────
+// MAP VIEW
+// ─────────────────────────────────────────────────────────────
+async function renderMapView(el) {
+  el.innerHTML = `
+  <div class="max-w-screen-xl mx-auto px-4 py-6">
+    <div class="flex gap-6">
+      ${sidebar(familyLinks())}
+      <div class="flex-1 min-w-0">
+        ${mobileNav(familyLinks())}
+        <h2 class="text-xl font-bold text-gray-900 mb-4">Live Location Map</h2>
+        <div id="main-map" class="w-full rounded-2xl overflow-hidden shadow-sm border border-gray-200" style="height:500px"></div>
+        <div class="mt-4 flex flex-wrap gap-4 text-sm">
+          <span class="flex items-center gap-2"><div class="w-3 h-3 rounded-full bg-blue-500"></div>Caretaker</span>
+          <span class="flex items-center gap-2"><div class="w-3 h-3 rounded-full bg-red-500"></div>Patient</span>
+          <span class="flex items-center gap-2"><div class="w-3 h-3 rounded-full bg-green-500"></div>Available</span>
+        </div>
+      </div>
+    </div>
+  </div>`;
+
+  setTimeout(async () => {
+    if (!window.L) return;
+    const map = L.map('main-map').setView([19.0760, 72.8777], 12);
+    L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', { attribution: '© OpenStreetMap' }).addTo(map);
+    const res = await API.get('/admin/map/locations');
+    if (res.success) {
+      res.data.caretakers.forEach(ct => {
+        L.circleMarker([ct.lat, ct.lng], { color: ct.isAvailable ? '#22c55e' : '#6b7280', radius: 10, fillColor: '#3b82f6', fillOpacity: 0.8, weight: 2 })
+          .addTo(map)
+          .bindPopup(`<strong>${ct.name}</strong><br>${ct.gender === 'female' ? '👩 Lady' : '👨 Gentleman'}<br>⭐ ${ct.rating}<br>${ct.isAvailable ? '✅ Available' : '❌ Busy'}`);
+      });
+      res.data.patients.forEach(pt => {
+        L.circleMarker([pt.lat, pt.lng], { color: '#dc2626', radius: 10, fillColor: '#ef4444', fillOpacity: 0.8, weight: 2 })
+          .addTo(map)
+          .bindPopup(`<strong>${pt.name}</strong><br>🏠 Patient`);
+      });
+    }
+  }, 400);
+}
+
+// ─────────────────────────────────────────────────────────────
+// PROFILE
+// ─────────────────────────────────────────────────────────────
+async function renderProfile(el) {
+  const res = await API.get('/auth/me');
+  const user = res.data || State.user;
+  el.innerHTML = `
+  <div class="max-w-screen-xl mx-auto px-4 py-6">
+    <div class="flex gap-6">
+      ${sidebar(familyLinks())}
+      <div class="flex-1 min-w-0">
+        ${mobileNav(familyLinks())}
+        <div class="max-w-2xl">
+          <h2 class="text-xl font-bold text-gray-900 mb-6">My Profile</h2>
+          <div class="bg-white rounded-2xl shadow-sm border border-gray-100 p-8">
+            <div class="flex items-center gap-6 mb-8">
+              <div class="w-20 h-20 bg-gradient-to-br from-blue-500 to-indigo-600 rounded-2xl flex items-center justify-center text-white text-3xl font-bold">
+                ${user?.name?.charAt(0) || 'U'}
+              </div>
+              <div>
+                <h3 class="text-xl font-bold text-gray-900">${user?.name}</h3>
+                <div class="text-blue-600 text-sm font-medium capitalize">${user?.role?.replace(/_/g,' ')}</div>
+                ${user?.gender ? genderBadge(user.gender) : ''}
+                <div class="text-gray-500 text-sm mt-1">${user?.area}, ${user?.city}</div>
+              </div>
+            </div>
+            <div class="grid sm:grid-cols-2 gap-4 mb-6">
+              ${[['Email',user?.email,'fa-envelope'],['Phone',user?.phone,'fa-phone'],['City',user?.city,'fa-map-marker-alt'],['Area',user?.area,'fa-location-dot']].map(([l,v,ic]) => `
+                <div class="bg-gray-50 rounded-xl p-4">
+                  <div class="text-xs text-gray-500 mb-1"><i class="fas ${ic} mr-1"></i>${l}</div>
+                  <div class="font-semibold text-gray-900">${v || '—'}</div>
+                </div>
+              `).join('')}
+            </div>
+            ${user?.role === 'caretaker' ? `
+              <div class="bg-green-50 rounded-xl p-5 mb-6">
+                <h4 class="font-bold text-gray-900 mb-3">Earnings Summary</h4>
+                <div class="grid grid-cols-3 gap-4">
+                  <div class="text-center"><div class="text-lg font-bold text-gray-900">${rupee(user.totalEarnings)}</div><div class="text-xs text-gray-500">Net Earnings (90%)</div></div>
+                  <div class="text-center"><div class="text-lg font-bold text-gray-900">${user.totalBookings}</div><div class="text-xs text-gray-500">Total Bookings</div></div>
+                  <div class="text-center"><div class="text-lg font-bold text-gray-900">10%</div><div class="text-xs text-gray-500">Platform Fee</div></div>
+                </div>
+              </div>
+            ` : ''}
+            <div class="flex flex-col sm:flex-row gap-3">
+              <button onclick="showPage('settings')" class="flex-1 bg-blue-600 hover:bg-blue-700 text-white py-2.5 rounded-xl font-semibold text-sm transition">Edit Profile</button>
+              <button onclick="changePassword()" class="flex-1 border border-gray-200 text-gray-700 hover:bg-gray-50 py-2.5 rounded-xl font-semibold text-sm transition">Change Password</button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>`;
+}
+
+async function changePassword() {
+  const current = prompt('Current password:');
+  const newPw = prompt('New password (min 6 chars):');
+  if (!current || !newPw) return;
+  const res = await API.post('/auth/change-password', { email: State.user?.email, currentPassword: current, newPassword: newPw });
+  if (res.success) toast('Password changed successfully!', 'success');
+  else toast(res.message, 'error');
+}
+window.changePassword = changePassword;
+
+// ─────────────────────────────────────────────────────────────
+// SETTINGS
+// ─────────────────────────────────────────────────────────────
+function renderSettings(el) {
+  el.innerHTML = `
+  <div class="max-w-screen-xl mx-auto px-4 py-6">
+    <div class="flex gap-6">
+      ${sidebar(familyLinks())}
+      <div class="flex-1 min-w-0">
+        ${mobileNav(familyLinks())}
+        <div class="max-w-2xl">
+          <h2 class="text-xl font-bold text-gray-900 mb-6">Account Settings</h2>
+          <div class="bg-white rounded-2xl shadow-sm border border-gray-100 p-6 space-y-6">
+            <div>
+              <h3 class="font-bold text-gray-900 mb-4">Notifications</h3>
+              ${[['Booking updates','Email & SMS'],['Health alerts','Push notifications'],['Emergency alerts','All channels'],['Payment receipts','Email']].map(([l,d]) => `
+                <div class="flex items-center justify-between py-3 border-b border-gray-100 last:border-0">
+                  <div><div class="text-sm font-medium text-gray-900">${l}</div><div class="text-xs text-gray-500">${d}</div></div>
+                  <label class="relative inline-flex items-center cursor-pointer"><input type="checkbox" checked class="sr-only peer"><div class="w-10 h-5 bg-gray-200 peer-checked:bg-blue-600 rounded-full peer-focus:ring-2 peer-focus:ring-blue-300 transition after:content-[''] after:absolute after:top-0.5 after:left-0.5 after:w-4 after:h-4 after:bg-white after:rounded-full after:transition peer-checked:after:translate-x-5"></div></label>
+                </div>
+              `).join('')}
+            </div>
+            <div>
+              <h3 class="font-bold text-gray-900 mb-4">Security</h3>
+              <button onclick="changePassword()" class="w-full text-left p-4 bg-gray-50 rounded-xl hover:bg-gray-100 transition flex items-center justify-between">
+                <span class="text-sm font-medium text-gray-900">Change Password</span>
+                <i class="fas fa-chevron-right text-gray-400 text-xs"></i>
+              </button>
+            </div>
+            <div>
+              <button onclick="logout()" class="w-full bg-red-50 hover:bg-red-100 text-red-600 font-semibold py-3 rounded-xl transition flex items-center justify-center gap-2">
+                <i class="fas fa-sign-out-alt"></i> Logout
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>`;
+}
+
+// ─────────────────────────────────────────────────────────────
+// ADMIN DASHBOARD
+// ─────────────────────────────────────────────────────────────
+async function renderAdminDashboard(el) {
+  const res = await API.get('/admin/dashboard');
+  const d = res.data || {};
+  el.innerHTML = `
+  <div class="max-w-screen-xl mx-auto px-4 py-6">
+    <div class="flex gap-6">
+      ${sidebar(adminLinks())}
+      <div class="flex-1 min-w-0">
+        ${mobileNav(adminLinks())}
+        <div class="bg-gradient-to-r from-gray-900 to-blue-900 text-white rounded-2xl p-6 mb-6">
+          <h2 class="text-2xl font-poppins font-bold">Super Admin Dashboard</h2>
+          <p class="text-gray-300 mt-1">CareConnect Platform Control Centre</p>
+        </div>
+
+        <!-- Revenue Commission Banner -->
+        <div class="bg-white rounded-2xl shadow-sm border border-gray-100 p-5 mb-6">
+          <div class="flex items-center gap-4 flex-wrap">
+            <div class="flex items-center gap-3">
+              <div class="w-10 h-10 bg-green-100 rounded-xl flex items-center justify-center"><i class="fas fa-percent text-green-600"></i></div>
+              <div>
+                <div class="font-bold text-gray-900">Platform Commission: 10%</div>
+                <div class="text-sm text-gray-500">On all caretaker bookings · Caretaker earns 90%</div>
+              </div>
+            </div>
+            <div class="ml-auto flex gap-6">
+              <div class="text-center"><div class="text-xl font-bold text-green-600">${rupee(d.revenue?.platformCommission || 0)}</div><div class="text-xs text-gray-500">Total Commission Earned</div></div>
+              <div class="text-center"><div class="text-xl font-bold text-blue-600">${rupee(d.revenue?.caretakerEarnings || 0)}</div><div class="text-xs text-gray-500">Paid to Caretakers</div></div>
+              <div class="text-center"><div class="text-xl font-bold text-gray-900">${rupee(d.revenue?.total || 0)}</div><div class="text-xs text-gray-500">Total Revenue</div></div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Stats Grid -->
+        <div class="grid grid-cols-2 lg:grid-cols-4 gap-4 mb-6">
+          ${[
+            ['fa-users','blue','Total Users',d.users?.total||0],
+            ['fa-calendar-check','green','Total Bookings',d.bookings?.total||0],
+            ['fa-id-card','orange','Pending KYC',d.verifications?.pendingKYC||0],
+            ['fa-exclamation-triangle','red','Active Emergencies',d.emergencies?.active||0]
+          ].map(([ic,col,l,v]) => `
+            <div class="bg-white rounded-2xl p-5 shadow-sm border border-gray-100">
+              <div class="w-10 h-10 bg-${col}-100 rounded-xl flex items-center justify-center mb-3"><i class="fas ${ic} text-${col}-600"></i></div>
+              <div class="text-2xl font-bold text-gray-900">${v}</div>
+              <div class="text-sm text-gray-500 mt-1">${l}</div>
+            </div>
+          `).join('')}
+        </div>
+
+        <!-- Bookings by category -->
+        <div class="grid lg:grid-cols-2 gap-6 mb-6">
+          <div class="bg-white rounded-2xl p-6 shadow-sm border border-gray-100">
+            <h3 class="font-bold text-gray-900 mb-4">Bookings by Category</h3>
+            <div class="space-y-3">
+              ${[
+                ['⏱ Hourly', d.bookings?.byCategory?.hourly || 0, 'blue'],
+                ['📅 Short-term Daily', d.bookings?.byCategory?.short_term_daily || 0, 'green'],
+                ['📆 Long-term Weekly', d.bookings?.byCategory?.long_term_weekly || 0, 'orange'],
+                ['🗓 Long-term Monthly', d.bookings?.byCategory?.long_term_monthly || 0, 'purple']
+              ].map(([l, n, c]) => `
+                <div class="flex items-center gap-3">
+                  <span class="text-sm text-gray-600 w-40">${l}</span>
+                  <div class="flex-1 bg-gray-100 rounded-full h-2"><div class="bg-${c}-500 h-2 rounded-full" style="width:${Math.min(100, (n/Math.max(1,d.bookings?.total||1))*100)}%"></div></div>
+                  <span class="text-sm font-bold text-gray-900 w-6 text-right">${n}</span>
+                </div>
+              `).join('')}
+            </div>
+          </div>
+
+          <div class="bg-white rounded-2xl p-6 shadow-sm border border-gray-100">
+            <h3 class="font-bold text-gray-900 mb-4">Users Breakdown</h3>
+            <div class="space-y-3">
+              ${[
+                ['👨‍👩‍👦 Families', d.users?.families || 0, 'blue'],
+                ['🏥 Doctors', d.users?.doctors || 0, 'green'],
+                ['👩 Caretakers', d.users?.caretakers || 0, 'purple'],
+                ['🏠 Patients', d.users?.patients || 0, 'orange']
+              ].map(([l, n, c]) => `
+                <div class="flex items-center gap-3">
+                  <span class="text-sm text-gray-600 w-32">${l}</span>
+                  <div class="flex-1 bg-gray-100 rounded-full h-2"><div class="bg-${c}-500 h-2 rounded-full" style="width:${Math.min(100, (n/Math.max(1,d.users?.total||1))*100)}%"></div></div>
+                  <span class="text-sm font-bold text-gray-900 w-6 text-right">${n}</span>
+                </div>
+              `).join('')}
+            </div>
+          </div>
+        </div>
+
+        <!-- Quick admin actions -->
+        <div class="bg-white rounded-2xl p-6 shadow-sm border border-gray-100">
+          <h3 class="font-bold text-gray-900 mb-4">Quick Actions</h3>
+          <div class="grid grid-cols-2 sm:grid-cols-4 gap-3">
+            ${[
+              ['fa-id-card','orange','KYC Approvals','admin-kyc'],
+              ['fa-stethoscope','green','Doctor Approvals','admin-doctors'],
+              ['fa-chart-line','blue','Revenue Report','admin-revenue'],
+              ['fa-box-open','purple','Package Pricing','admin-packages']
+            ].map(([ic,col,l,p]) => `
+              <button onclick="showPage('${p}')" class="flex flex-col items-center gap-2 p-4 bg-${col}-50 hover:bg-${col}-100 rounded-xl transition">
+                <i class="fas ${ic} text-${col}-600 text-xl"></i>
+                <span class="text-xs font-medium text-gray-700 text-center">${l}</span>
+              </button>
+            `).join('')}
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>`;
+}
+
+// ─────────────────────────────────────────────────────────────
+// ADMIN USERS
+// ─────────────────────────────────────────────────────────────
+async function renderAdminUsers(el) {
+  const res = await API.get('/admin/users');
+  const users = res.data || [];
+  el.innerHTML = `
+  <div class="max-w-screen-xl mx-auto px-4 py-6">
+    <div class="flex gap-6">
+      ${sidebar(adminLinks())}
+      <div class="flex-1 min-w-0">
+        ${mobileNav(adminLinks())}
+        <div class="flex items-center justify-between mb-6">
+          <h2 class="text-xl font-bold text-gray-900">User Management</h2>
+          <div class="flex gap-2">
+            <select onchange="filterAdminUsers(this.value)" class="px-3 py-2 border border-gray-200 rounded-xl text-sm bg-white focus:ring-2 focus:ring-blue-500 outline-none">
+              <option value="">All Roles</option>
+              <option value="super_admin">Admin</option>
+              <option value="family_member">Family</option>
+              <option value="caretaker">Caretaker</option>
+              <option value="doctor">Doctor</option>
+              <option value="patient">Patient</option>
             </select>
           </div>
         </div>
-        <div class="form-group mb-3"><label class="form-label">Times (comma separated)</label><input name="times" class="form-control" placeholder="08:00,20:00" /></div>
-        <div class="grid grid-cols-2 gap-3 mb-4">
-          <div class="form-group"><label class="form-label">Start Date</label><input name="startDate" type="date" class="form-control" /></div>
-          <div class="form-group"><label class="form-label">End Date</label><input name="endDate" type="date" class="form-control" /></div>
-        </div>
-        <button type="submit" class="btn btn-primary w-full"><i class="fas fa-pills mr-1"></i>Add Medicine</button>
-      </form>
-    </div>
-  </div>`;
-  document.body.appendChild(modal);
-}
-
-async function submitMedicine(e) {
-  e.preventDefault();
-  const form = e.target;
-  const body = {
-    patientId: 'p001', name: form.name.value, dosage: form.dosage.value,
-    frequency: form.frequency.value,
-    times: form.times.value ? form.times.value.split(',').map(t=>t.trim()) : ['08:00'],
-    startDate: form.startDate.value || new Date().toISOString().split('T')[0],
-    endDate: form.endDate.value, prescribedBy: State.user?.id
-  };
-  const res = await API.post('/medicines', body);
-  form.closest('.modal-overlay').remove();
-  if (res.success) { toast('Medicine added!', 'success'); showPage('medicines'); }
-  else toast(res.message, 'error');
-}
-
-async function deleteMedicine(id) {
-  const res = await API.del('/medicines/' + id);
-  if (res.success) { toast('Medicine removed', 'info'); showPage('medicines'); }
-}
-
-// ── PAYMENTS ────────────────────────────────────────────────
-async function renderPayments() {
-  const res = await API.get('/payments?userId=' + (State.user?.id || 'u002'));
-  const list = res.data || [];
-  const statsRes = await API.get('/payments/stats/revenue');
-  const stats = statsRes.data;
-  document.getElementById('page-content').innerHTML = `
-  <div class="page p-6 max-w-5xl mx-auto">
-    <div class="flex items-center justify-between mb-6">
-      <div><h1 class="text-2xl font-poppins font-bold text-gray-900">Payments</h1>
-      <p class="text-gray-500 text-sm">Transaction history & billing</p></div>
-    </div>
-
-    ${State.user?.role === 'super_admin' && stats ? `
-    <div class="stats-grid mb-6">
-      <div class="card-stat"><div class="stat-icon mb-3" style="background:#ecfdf5;color:#059669"><i class="fas fa-indian-rupee-sign"></i></div><div class="text-2xl font-bold">${fmtCurrency(stats.total)}</div><div class="text-sm text-gray-500">Total Revenue</div></div>
-      <div class="card-stat"><div class="stat-icon mb-3" style="background:#eff6ff;color:#2563eb"><i class="fas fa-receipt"></i></div><div class="text-2xl font-bold">${stats.count}</div><div class="text-sm text-gray-500">Transactions</div></div>
-      <div class="card-stat"><div class="stat-icon mb-3" style="background:#faf5ff;color:#7c3aed"><i class="fas fa-crown"></i></div><div class="text-2xl font-bold">${stats.plans.premium}</div><div class="text-sm text-gray-500">Premium Plans</div></div>
-    </div>` : ''}
-
-    <div class="table-wrapper">
-      <table class="data-table">
-        <thead><tr><th>ID</th><th>Description</th><th>Method</th><th>Amount</th><th>Status</th><th>Date</th></tr></thead>
-        <tbody>
-          ${list.map(p=>`
-          <tr>
-            <td class="text-xs text-gray-400 font-mono">${p.id}</td>
-            <td><div class="text-sm font-medium text-gray-800">${p.description}</div>${p.plan?`<span class="badge badge-approved text-xs">${p.plan} plan</span>`:''}</td>
-            <td><span class="text-xs uppercase font-bold ${p.method==='upi'?'text-purple-600':p.method==='card'?'text-blue-600':'text-green-600'}">${p.method||'-'}</span></td>
-            <td class="font-bold text-gray-900">${fmtCurrency(p.amount)}</td>
-            <td>${badge(p.status)}</td>
-            <td class="text-xs text-gray-500">${new Date(p.createdAt).toLocaleDateString('en-IN')}</td>
-          </tr>`).join('')}
-        </tbody>
-      </table>
-    </div>
-
-    <!-- Subscription Plans -->
-    <div class="mt-8">
-      <h3 class="text-xl font-poppins font-bold text-gray-900 mb-4">Upgrade Your Plan</h3>
-      <div class="grid md:grid-cols-3 gap-4">
-        ${[{name:'Basic',price:999,color:'#64748b',features:['1 Patient','Health Logs','Medicine Alerts','Email Support']},
-           {name:'Premium',price:2999,color:'#2563eb',features:['3 Patients','Video Consult','GPS Tracking','Priority Support'],featured:true},
-           {name:'Emergency',price:499,color:'#dc2626',features:['SOS Dispatch','24/7 Response','Doctor on Call']}].map(plan=>`
-        <div class="card p-5 ${plan.featured?'border-2 border-blue-600':''} relative">
-          ${plan.featured?'<div class="absolute -top-3 left-1/2 -translate-x-1/2"><span style="background:#2563eb;color:#fff;padding:.2rem .8rem;border-radius:999px;font-size:.7rem;font-weight:700">POPULAR</span></div>':''}
-          <div class="text-center mb-4">
-            <h4 class="font-bold text-gray-900">${plan.name}</h4>
-            <div class="text-3xl font-poppins font-bold mt-2" style="color:${plan.color}">${fmtCurrency(plan.price)}<span class="text-sm font-normal text-gray-400">/mo</span></div>
+        <div class="bg-white rounded-2xl shadow-sm border border-gray-100 overflow-hidden">
+          <div class="overflow-x-auto">
+            <table class="w-full text-sm" id="users-table">
+              <thead class="bg-gray-50 border-b border-gray-100">
+                <tr>${['Name','Email','Role','City','Verified','Status','Actions'].map(h=>`<th class="text-left py-3 px-4 text-gray-500 font-medium text-xs">${h}</th>`).join('')}</tr>
+              </thead>
+              <tbody>
+                ${users.map(u => `
+                  <tr class="border-b border-gray-50 hover:bg-gray-50" id="user-row-${u.id}">
+                    <td class="py-3 px-4">
+                      <div class="flex items-center gap-2">
+                        <div class="w-8 h-8 bg-gradient-to-br from-blue-400 to-indigo-600 rounded-full flex items-center justify-center text-white text-xs font-bold flex-shrink-0">${u.name?.charAt(0)}</div>
+                        <span class="font-medium text-gray-900">${u.name}</span>
+                      </div>
+                    </td>
+                    <td class="py-3 px-4 text-gray-600">${u.email}</td>
+                    <td class="py-3 px-4"><span class="px-2 py-0.5 bg-blue-100 text-blue-700 text-xs rounded-full capitalize">${u.role?.replace(/_/g,' ')}</span></td>
+                    <td class="py-3 px-4 text-gray-600">${u.city}</td>
+                    <td class="py-3 px-4">${u.isVerified ? '<i class="fas fa-check-circle text-green-500"></i>' : '<i class="fas fa-times-circle text-red-400"></i>'}</td>
+                    <td class="py-3 px-4">${u.isActive ? '<span class="px-2 py-0.5 bg-green-100 text-green-700 text-xs rounded-full">Active</span>' : '<span class="px-2 py-0.5 bg-red-100 text-red-700 text-xs rounded-full">Inactive</span>'}</td>
+                    <td class="py-3 px-4">
+                      <div class="flex gap-2">
+                        <button onclick="toggleUser('${u.id}')" title="Toggle" class="p-1.5 text-gray-500 hover:text-blue-600 hover:bg-blue-50 rounded-lg transition"><i class="fas fa-toggle-on"></i></button>
+                        <button onclick="adminResetPassword('${u.id}','${u.name}')" title="Reset Password" class="p-1.5 text-gray-500 hover:text-orange-600 hover:bg-orange-50 rounded-lg transition"><i class="fas fa-key"></i></button>
+                      </div>
+                    </td>
+                  </tr>
+                `).join('')}
+              </tbody>
+            </table>
           </div>
-          <ul class="space-y-2 mb-4">${plan.features.map(f=>`<li class="text-sm text-gray-600 flex items-center gap-2"><i class="fas fa-check-circle" style="color:${plan.color}"></i>${f}</li>`).join('')}</ul>
-          <button onclick="toast('${plan.name} plan selected! Proceeding to payment...','info')" class="btn w-full" style="background:${plan.color};color:#fff">Get ${plan.name}</button>
-        </div>`).join('')}
+        </div>
       </div>
     </div>
   </div>`;
 }
 
-// ── REVIEWS ──────────────────────────────────────────────────
-async function renderReviews() {
-  const res = await API.get('/reviews?moderated=true');
+async function toggleUser(id) {
+  const res = await API.put('/admin/users/' + id + '/toggle', {});
+  if (res.success) { toast(res.message, 'success'); showPage('admin-users'); }
+}
+window.toggleUser = toggleUser;
+
+async function adminResetPassword(id, name) {
+  const newPw = prompt(`Reset password for ${name}:\nEnter new password (min 6 chars):`);
+  if (!newPw || newPw.length < 6) { toast('Password must be at least 6 characters', 'warning'); return; }
+  const res = await API.post('/admin/users/' + id + '/reset-password', { newPassword: newPw });
+  if (res.success) toast('Password reset for ' + name + '!', 'success');
+  else toast(res.message, 'error');
+}
+window.adminResetPassword = adminResetPassword;
+
+function filterAdminUsers(role) { showPage('admin-users'); }
+window.filterAdminUsers = filterAdminUsers;
+
+// ─────────────────────────────────────────────────────────────
+// ADMIN KYC
+// ─────────────────────────────────────────────────────────────
+async function renderAdminKYC(el) {
+  const res = await API.get('/admin/kyc?status=all');
   const list = res.data || [];
-  document.getElementById('page-content').innerHTML = `
-  <div class="page p-6 max-w-5xl mx-auto">
-    <div class="flex items-center justify-between mb-6">
-      <div><h1 class="text-2xl font-poppins font-bold text-gray-900">Ratings & Reviews</h1>
-      <p class="text-gray-500 text-sm">${list.length} verified reviews</p></div>
-      <button onclick="openReviewModal()" class="btn btn-primary btn-sm"><i class="fas fa-star mr-1"></i>Write Review</button>
-    </div>
-    <div class="space-y-4">
-      ${list.map(r=>`
-      <div class="card p-5">
-        <div class="flex items-start gap-4">
-          <div class="w-12 h-12 bg-gradient-to-br from-blue-500 to-purple-600 rounded-full flex items-center justify-center text-white font-bold flex-shrink-0">${r.reviewerName[0]}</div>
-          <div class="flex-1">
-            <div class="flex items-center justify-between flex-wrap gap-2">
-              <div>
-                <div class="font-bold text-gray-900">${r.reviewerName}</div>
-                <div class="text-xs text-gray-500">→ ${r.targetType === 'caretaker' ? 'Caretaker' : 'Doctor'} Review</div>
-              </div>
-              <div class="flex items-center gap-2">
-                ${stars(r.rating)}
-                <span class="text-sm font-bold text-gray-700">${r.rating}/5</span>
+  el.innerHTML = `
+  <div class="max-w-screen-xl mx-auto px-4 py-6">
+    <div class="flex gap-6">
+      ${sidebar(adminLinks())}
+      <div class="flex-1 min-w-0">
+        ${mobileNav(adminLinks())}
+        <h2 class="text-xl font-bold text-gray-900 mb-6">Caretaker KYC Approvals</h2>
+        <div class="space-y-4">
+          ${list.map(ct => `
+            <div class="bg-white rounded-2xl shadow-sm border border-gray-100 p-5">
+              <div class="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
+                <div class="flex items-center gap-4">
+                  <div class="w-12 h-12 bg-gradient-to-br from-${ct.gender==='female'?'pink':'blue'}-400 to-${ct.gender==='female'?'rose':'indigo'}-600 rounded-2xl flex items-center justify-center text-white font-bold">${ct.name?.charAt(0)}</div>
+                  <div>
+                    <div class="flex items-center gap-2">
+                      <span class="font-bold text-gray-900">${ct.name}</span>
+                      ${genderBadge(ct.gender)}
+                    </div>
+                    <div class="text-sm text-gray-500">${ct.email} · ${ct.phone}</div>
+                    <div class="text-xs text-gray-400">${ct.area}, ${ct.city} · ${ct.experience} yrs exp</div>
+                    <div class="flex flex-wrap gap-1 mt-1">
+                      ${(ct.skills||[]).map(s=>`<span class="text-xs bg-gray-100 text-gray-600 px-1.5 py-0.5 rounded">${s.replace(/_/g,' ')}</span>`).join('')}
+                    </div>
+                  </div>
+                </div>
+                <div class="flex items-center gap-3">
+                  ${badge(ct.kycStatus)}
+                  ${ct.kycStatus === 'pending' ? `
+                    <button onclick="updateKYC('${ct.id}','approved')" class="bg-green-500 hover:bg-green-600 text-white text-xs px-4 py-2 rounded-xl font-semibold transition">Approve</button>
+                    <button onclick="updateKYC('${ct.id}','rejected')" class="bg-red-500 hover:bg-red-600 text-white text-xs px-4 py-2 rounded-xl font-semibold transition">Reject</button>
+                  ` : ''}
+                </div>
               </div>
             </div>
-            <p class="text-sm text-gray-600 mt-2 leading-relaxed">"${r.comment}"</p>
-            <div class="text-xs text-gray-400 mt-2">${new Date(r.createdAt).toLocaleDateString('en-IN')}</div>
-          </div>
+          `).join('') || '<div class="text-center py-8 text-gray-400">No KYC submissions</div>'}
         </div>
-      </div>`).join('')}
+      </div>
     </div>
   </div>`;
 }
 
-function openReviewModal() {
-  if (!State.user) { showPage('login'); return; }
-  const modal = document.createElement('div');
-  modal.className = 'modal-overlay';
-  modal.innerHTML = `
-  <div class="modal">
-    <div class="modal-header"><h2 class="text-xl font-bold">Write a Review</h2><button onclick="this.closest('.modal-overlay').remove()" class="p-2 hover:bg-gray-100 rounded-lg text-gray-400">✕</button></div>
-    <div class="modal-body">
-      <form onsubmit="submitReview(event)">
-        <div class="form-group mb-3">
-          <label class="form-label">Reviewing</label>
-          <select name="targetType" class="form-control form-select">
-            <option value="caretaker">Caretaker</option>
-            <option value="doctor">Doctor</option>
+async function updateKYC(id, status) {
+  const res = await API.put('/admin/kyc/' + id, { status });
+  if (res.success) { toast('KYC ' + status + '!', 'success'); showPage('admin-kyc'); }
+  else toast(res.message, 'error');
+}
+window.updateKYC = updateKYC;
+
+// ─────────────────────────────────────────────────────────────
+// ADMIN BOOKINGS
+// ─────────────────────────────────────────────────────────────
+async function renderAdminBookings(el) {
+  const res = await API.get('/bookings?limit=50');
+  const data = res.data || [];
+  el.innerHTML = `
+  <div class="max-w-screen-xl mx-auto px-4 py-6">
+    <div class="flex gap-6">
+      ${sidebar(adminLinks())}
+      <div class="flex-1 min-w-0">
+        ${mobileNav(adminLinks())}
+        <h2 class="text-xl font-bold text-gray-900 mb-4">All Bookings</h2>
+        <div class="grid grid-cols-2 sm:grid-cols-4 gap-4 mb-6">
+          ${[['All',data.length,'gray'],['Pending',data.filter(b=>b.status==='pending').length,'yellow'],['Ongoing',data.filter(b=>['accepted','ongoing'].includes(b.status)).length,'green'],['Completed',data.filter(b=>b.status==='completed').length,'blue']].map(([l,n,c])=>`
+            <div class="bg-white rounded-xl p-4 shadow-sm border border-gray-100 text-center"><div class="text-2xl font-bold text-${c}-600">${n}</div><div class="text-xs text-gray-500">${l}</div></div>
+          `).join('')}
+        </div>
+        <div class="bg-white rounded-2xl shadow-sm border border-gray-100 overflow-hidden">
+          <div class="overflow-x-auto">
+            <table class="w-full text-sm">
+              <thead class="bg-gray-50 border-b border-gray-100">
+                <tr>${['ID','Caretaker','Category','Status','Amount','Commission','Caretaker Gets','Date'].map(h=>`<th class="text-left py-3 px-4 text-gray-500 font-medium text-xs">${h}</th>`).join('')}</tr>
+              </thead>
+              <tbody>
+                ${data.map(b => `
+                  <tr class="border-b border-gray-50 hover:bg-gray-50">
+                    <td class="py-2.5 px-4 font-mono text-xs text-gray-400">${b.id}</td>
+                    <td class="py-2.5 px-4">
+                      <div class="font-medium text-gray-900">${b.caretakerName}</div>
+                      ${b.caretakerGender ? genderBadge(b.caretakerGender) : ''}
+                    </td>
+                    <td class="py-2.5 px-4 text-xs">${bookingCategoryLabel(b.bookingCategory)}</td>
+                    <td class="py-2.5 px-4">${badge(b.status)}</td>
+                    <td class="py-2.5 px-4 font-semibold">${rupee(b.totalAmount)}</td>
+                    <td class="py-2.5 px-4 text-red-600 font-semibold">-${rupee(b.commissionAmount)}</td>
+                    <td class="py-2.5 px-4 text-green-600 font-semibold">${rupee(b.caretakerEarnings)}</td>
+                    <td class="py-2.5 px-4 text-gray-500">${fmtDate(b.startDate)}</td>
+                  </tr>
+                `).join('')}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>`;
+}
+
+// ─────────────────────────────────────────────────────────────
+// ADMIN REVENUE
+// ─────────────────────────────────────────────────────────────
+async function renderAdminRevenue(el) {
+  const res = await API.get('/admin/analytics/revenue');
+  const d = res.data || {};
+  el.innerHTML = `
+  <div class="max-w-screen-xl mx-auto px-4 py-6">
+    <div class="flex gap-6">
+      ${sidebar(adminLinks())}
+      <div class="flex-1 min-w-0">
+        ${mobileNav(adminLinks())}
+        <h2 class="text-xl font-bold text-gray-900 mb-6">Revenue & Commission Analytics</h2>
+
+        <!-- Commission breakdown -->
+        <div class="bg-gradient-to-r from-green-600 to-teal-700 text-white rounded-2xl p-6 mb-6">
+          <div class="grid grid-cols-3 gap-6 text-center">
+            <div>
+              <div class="text-3xl font-bold">${rupee(d.total || 0)}</div>
+              <div class="text-green-200 text-sm mt-1">Total Gross Revenue</div>
+            </div>
+            <div>
+              <div class="text-3xl font-bold">${rupee(d.totalCommission || 0)}</div>
+              <div class="text-green-200 text-sm mt-1">Platform Commission (10%)</div>
+            </div>
+            <div>
+              <div class="text-3xl font-bold">${rupee(d.totalCaretakerEarnings || 0)}</div>
+              <div class="text-green-200 text-sm mt-1">Paid to Caretakers (90%)</div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Monthly breakdown -->
+        <div class="bg-white rounded-2xl shadow-sm border border-gray-100 p-6 mb-6">
+          <h3 class="font-bold text-gray-900 mb-4">Monthly Breakdown</h3>
+          <div class="overflow-x-auto">
+            <table class="w-full text-sm">
+              <thead><tr class="border-b border-gray-100">${['Month','Gross Revenue','Platform 10%','Caretaker 90%'].map(h=>`<th class="text-left py-2 px-3 text-gray-500 font-medium text-xs">${h}</th>`).join('')}</tr></thead>
+              <tbody>
+                ${Object.entries(d.monthly || {}).map(([m, v]) => `
+                  <tr class="border-b border-gray-50">
+                    <td class="py-2.5 px-3 font-medium text-gray-700">${m}</td>
+                    <td class="py-2.5 px-3 font-bold text-gray-900">${rupee(v.gross || v)}</td>
+                    <td class="py-2.5 px-3 text-red-600 font-semibold">${rupee(v.commission || 0)}</td>
+                    <td class="py-2.5 px-3 text-green-600 font-semibold">${rupee(v.caretakerEarnings || 0)}</td>
+                  </tr>
+                `).join('') || '<tr><td colspan="4" class="py-4 text-center text-gray-400">No revenue data</td></tr>'}
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+        <div class="bg-white rounded-2xl shadow-sm border border-gray-100 p-6">
+          <h3 class="font-bold text-gray-900 mb-4">Revenue by Plan</h3>
+          <div class="grid grid-cols-3 gap-4">
+            ${[['Basic',d.byPlan?.basic,'blue'],['Premium',d.byPlan?.premium,'green'],['Emergency',d.byPlan?.emergency,'red']].map(([l,v,c])=>`
+              <div class="bg-${c}-50 rounded-xl p-5 text-center border border-${c}-100">
+                <div class="text-xl font-bold text-${c}-600">${rupee(v||0)}</div>
+                <div class="text-xs text-gray-600 mt-1">${l} Plan</div>
+              </div>
+            `).join('')}
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>`;
+}
+
+// ─────────────────────────────────────────────────────────────
+// ADMIN DOCTORS
+// ─────────────────────────────────────────────────────────────
+async function renderAdminDoctors(el) {
+  const res = await API.get('/admin/doctor-approvals?status=all');
+  const docs = res.data || [];
+  el.innerHTML = `
+  <div class="max-w-screen-xl mx-auto px-4 py-6">
+    <div class="flex gap-6">
+      ${sidebar(adminLinks())}
+      <div class="flex-1 min-w-0">
+        ${mobileNav(adminLinks())}
+        <h2 class="text-xl font-bold text-gray-900 mb-6">Doctor Approvals</h2>
+        <div class="space-y-4">
+          ${docs.map(d => `
+            <div class="bg-white rounded-2xl shadow-sm border border-gray-100 p-5">
+              <div class="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
+                <div>
+                  <div class="font-bold text-gray-900">${d.name}</div>
+                  <div class="text-blue-600 text-sm">${d.specialization}</div>
+                  <div class="text-gray-500 text-sm">${d.qualification} · ${d.hospitalName}</div>
+                  <div class="text-gray-400 text-xs">License: ${d.licenseNumber} · Fee: ${rupee(d.consultationFee)}</div>
+                </div>
+                <div class="flex items-center gap-3">
+                  ${badge(d.approvalStatus)}
+                  ${d.approvalStatus === 'pending' ? `
+                    <button onclick="updateDoctorApproval('${d.id}','approved')" class="bg-green-500 hover:bg-green-600 text-white text-xs px-4 py-2 rounded-xl font-semibold transition">Approve</button>
+                    <button onclick="updateDoctorApproval('${d.id}','rejected')" class="bg-red-500 hover:bg-red-600 text-white text-xs px-4 py-2 rounded-xl font-semibold transition">Reject</button>
+                  ` : ''}
+                </div>
+              </div>
+            </div>
+          `).join('') || '<div class="text-center py-8 text-gray-400">No pending doctor approvals</div>'}
+        </div>
+      </div>
+    </div>
+  </div>`;
+}
+
+async function updateDoctorApproval(id, status) {
+  const res = await API.put('/admin/doctor-approvals/' + id, { status });
+  if (res.success) { toast('Doctor ' + status + '!', 'success'); showPage('admin-doctors'); }
+}
+window.updateDoctorApproval = updateDoctorApproval;
+
+// ─────────────────────────────────────────────────────────────
+// ADMIN PACKAGE PRICING
+// ─────────────────────────────────────────────────────────────
+async function renderAdminPackages(el) {
+  const res = await API.get('/admin/packages');
+  const plans = res.data || [];
+  el.innerHTML = `
+  <div class="max-w-screen-xl mx-auto px-4 py-6">
+    <div class="flex gap-6">
+      ${sidebar(adminLinks())}
+      <div class="flex-1 min-w-0">
+        ${mobileNav(adminLinks())}
+        <div class="flex items-center justify-between mb-6">
+          <h2 class="text-xl font-bold text-gray-900">Package Pricing Management</h2>
+          <button onclick="addNewPlan()" class="bg-purple-600 hover:bg-purple-700 text-white px-4 py-2 rounded-xl text-sm font-medium flex items-center gap-2 transition"><i class="fas fa-plus"></i> Add Plan</button>
+        </div>
+
+        <!-- Commission info -->
+        <div class="bg-blue-50 border border-blue-200 rounded-xl p-4 mb-6 flex items-center gap-3">
+          <i class="fas fa-info-circle text-blue-500"></i>
+          <div class="text-sm text-blue-800">
+            <strong>Commission Setting:</strong> CareConnect takes <strong>10%</strong> on all caretaker bookings. This is fixed and separate from subscription plans.
+            <button onclick="editCommission()" class="ml-2 underline hover:no-underline">Edit Commission Rate</button>
+          </div>
+        </div>
+
+        <div class="grid sm:grid-cols-3 gap-6">
+          ${plans.map(p => `
+            <div class="bg-white rounded-2xl shadow-sm border-2 ${p.isActive ? 'border-blue-300' : 'border-gray-200'} p-6">
+              <div class="flex items-start justify-between mb-4">
+                <div>
+                  <div class="font-bold text-gray-900 text-lg">${p.name}</div>
+                  <span class="text-xs px-2 py-0.5 rounded-full ${p.isActive ? 'bg-green-100 text-green-700' : 'bg-gray-100 text-gray-500'}">${p.isActive ? 'Active' : 'Inactive'}</span>
+                </div>
+                <div class="text-2xl font-poppins font-bold text-blue-600">${rupee(p.price)}</div>
+              </div>
+              <div class="text-sm text-gray-500 mb-3">Duration: ${p.duration}</div>
+              <ul class="space-y-1 mb-4">
+                ${(p.features||[]).map(f=>`<li class="text-xs text-gray-600 flex items-center gap-1"><i class="fas fa-check text-green-500 flex-shrink-0"></i>${f}</li>`).join('')}
+              </ul>
+              <div class="flex gap-2">
+                <button onclick="editPlan('${p.id}','${p.name.replace(/'/g,'')}',${p.price},'${p.duration}',${JSON.stringify(p.features||[])})" class="flex-1 border border-blue-200 text-blue-600 hover:bg-blue-50 py-2 rounded-xl text-sm font-medium transition"><i class="fas fa-edit mr-1"></i>Edit</button>
+                <button onclick="togglePlan('${p.id}',${!p.isActive})" class="px-3 py-2 border border-gray-200 text-gray-600 hover:bg-gray-50 rounded-xl text-sm transition"><i class="fas fa-toggle-${p.isActive ? 'on text-green' : 'off text-gray'}-500"></i></button>
+              </div>
+            </div>
+          `).join('')}
+        </div>
+      </div>
+    </div>
+  </div>`;
+}
+
+// ── Modal helpers ────────────────────────────────────────────
+function showModal(html) {
+  let overlay = document.getElementById('global-modal');
+  if (!overlay) {
+    overlay = document.createElement('div');
+    overlay.id = 'global-modal';
+    overlay.style.cssText = 'position:fixed;inset:0;z-index:9000;display:flex;align-items:center;justify-content:center;background:rgba(0,0,0,0.45);padding:1rem';
+    overlay.addEventListener('click', e => { if (e.target === overlay) closeModal(); });
+    document.body.appendChild(overlay);
+  }
+  overlay.innerHTML = `<div class="bg-white rounded-2xl shadow-2xl w-full max-w-md animate-fade-in" onclick="event.stopPropagation()">${html}</div>`;
+  overlay.style.display = 'flex';
+}
+function closeModal() {
+  const m = document.getElementById('global-modal');
+  if (m) m.style.display = 'none';
+}
+window.closeModal = closeModal;
+window.showModal = showModal;
+
+async function editPlan(id, name, price, duration, features) {
+  const featStr = Array.isArray(features) ? features.join('\n') : '';
+  showModal(`
+    <div class="p-6">
+      <div class="flex items-center justify-between mb-4">
+        <h3 class="text-lg font-bold text-gray-900">Edit Plan: ${name}</h3>
+        <button onclick="closeModal()" class="p-1.5 hover:bg-gray-100 rounded-lg text-gray-400"><i class="fas fa-times"></i></button>
+      </div>
+      <div class="space-y-4">
+        <div>
+          <label class="block text-sm font-medium text-gray-700 mb-1">Plan Name</label>
+          <input id="ep-name" type="text" value="${name}" class="w-full border border-gray-200 rounded-xl px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500">
+        </div>
+        <div>
+          <label class="block text-sm font-medium text-gray-700 mb-1">Price (₹)</label>
+          <input id="ep-price" type="number" value="${price}" min="1" class="w-full border border-gray-200 rounded-xl px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500">
+        </div>
+        <div>
+          <label class="block text-sm font-medium text-gray-700 mb-1">Duration</label>
+          <select id="ep-duration" class="w-full border border-gray-200 rounded-xl px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500">
+            <option value="1 month" ${duration==='1 month'?'selected':''}>1 Month</option>
+            <option value="3 months" ${duration==='3 months'?'selected':''}>3 Months</option>
+            <option value="6 months" ${duration==='6 months'?'selected':''}>6 Months</option>
+            <option value="12 months" ${duration==='12 months'?'selected':''}>12 Months</option>
           </select>
         </div>
-        <div class="form-group mb-4">
-          <label class="form-label">Rating</label>
-          <div class="flex gap-2" id="star-picker">
-            ${[1,2,3,4,5].map(n=>`<button type="button" onclick="setRating(${n})" class="text-3xl star-pick text-gray-300 hover:text-yellow-400 transition" data-val="${n}">★</button>`).join('')}
-          </div>
-          <input type="hidden" name="rating" id="rating-val" value="0" />
+        <div>
+          <label class="block text-sm font-medium text-gray-700 mb-1">Features (one per line)</label>
+          <textarea id="ep-features" rows="4" class="w-full border border-gray-200 rounded-xl px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500" placeholder="Feature 1\nFeature 2">${featStr}</textarea>
         </div>
-        <div class="form-group mb-4"><label class="form-label">Your Review</label><textarea name="comment" class="form-control" rows="3" placeholder="Share your experience..." required></textarea></div>
-        <button type="submit" class="btn btn-primary w-full">Submit Review</button>
-      </form>
-    </div>
-  </div>`;
-  document.body.appendChild(modal);
+      </div>
+      <div class="flex gap-3 mt-6">
+        <button onclick="closeModal()" class="flex-1 border border-gray-200 text-gray-600 py-2 rounded-xl text-sm font-medium hover:bg-gray-50 transition">Cancel</button>
+        <button onclick="savePlan('${id}')" class="flex-1 bg-blue-600 hover:bg-blue-700 text-white py-2 rounded-xl text-sm font-medium transition">Save Changes</button>
+      </div>
+    </div>`);
 }
+window.editPlan = editPlan;
 
-function setRating(val) {
-  document.getElementById('rating-val').value = val;
-  document.querySelectorAll('.star-pick').forEach(s => {
-    s.style.color = parseInt(s.dataset.val) <= val ? '#fbbf24' : '#d1d5db';
-  });
+async function savePlan(id) {
+  const name = document.getElementById('ep-name')?.value?.trim();
+  const price = parseFloat(document.getElementById('ep-price')?.value || '0');
+  const duration = document.getElementById('ep-duration')?.value;
+  const featRaw = document.getElementById('ep-features')?.value || '';
+  const features = featRaw.split('\n').map(f => f.trim()).filter(Boolean);
+  if (!name || !price) { toast('Name and price are required', 'error'); return; }
+  const res = await API.put('/admin/packages/' + id, { name, price, duration, features });
+  if (res.success) { closeModal(); toast('Plan updated successfully!', 'success'); showPage('admin-packages'); }
+  else toast(res.message || 'Update failed', 'error');
 }
+window.savePlan = savePlan;
 
-async function submitReview(e) {
-  e.preventDefault();
-  const form = e.target;
-  const rating = parseInt(document.getElementById('rating-val').value);
-  if (!rating) { toast('Please select a rating', 'error'); return; }
-  const body = {
-    reviewerId: State.user.id, reviewerName: State.user.name,
-    targetId: form.targetType.value === 'caretaker' ? 'u004' : 'u003',
-    targetType: form.targetType.value, rating, comment: form.comment.value
-  };
-  const res = await API.post('/reviews', body);
-  form.closest('.modal-overlay').remove();
-  if (res.success) { toast('Review submitted! Thank you.', 'success'); showPage('reviews'); }
+async function togglePlan(id, isActive) {
+  const res = await API.put('/admin/packages/' + id, { isActive });
+  if (res.success) { toast('Plan ' + (isActive ? 'activated' : 'deactivated') + '!', 'success'); showPage('admin-packages'); }
   else toast(res.message, 'error');
 }
+window.togglePlan = togglePlan;
 
-// ── MAP VIEW ─────────────────────────────────────────────────
-async function renderMapView() {
-  document.getElementById('page-content').innerHTML = `
-  <div class="page p-6">
-    <div class="flex items-center justify-between mb-5">
-      <div><h1 class="text-2xl font-poppins font-bold text-gray-900">Live Map</h1>
-      <p class="text-gray-500 text-sm">Real-time locations of caretakers & patients</p></div>
-    </div>
-    <div class="grid md:grid-cols-4 gap-5">
-      <div class="md:col-span-3">
-        <div id="care-map"></div>
+async function addNewPlan() {
+  showModal(`
+    <div class="p-6">
+      <div class="flex items-center justify-between mb-4">
+        <h3 class="text-lg font-bold text-gray-900">Add New Plan</h3>
+        <button onclick="closeModal()" class="p-1.5 hover:bg-gray-100 rounded-lg text-gray-400"><i class="fas fa-times"></i></button>
+      </div>
+      <div class="space-y-4">
+        <div>
+          <label class="block text-sm font-medium text-gray-700 mb-1">Plan Name *</label>
+          <input id="np-name" type="text" placeholder="e.g. Gold Care" class="w-full border border-gray-200 rounded-xl px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500">
+        </div>
+        <div>
+          <label class="block text-sm font-medium text-gray-700 mb-1">Plan Type *</label>
+          <select id="np-type" class="w-full border border-gray-200 rounded-xl px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500">
+            <option value="basic">Basic</option>
+            <option value="premium">Premium</option>
+            <option value="emergency">Emergency</option>
+          </select>
+        </div>
+        <div>
+          <label class="block text-sm font-medium text-gray-700 mb-1">Price (₹) *</label>
+          <input id="np-price" type="number" placeholder="e.g. 2999" min="1" class="w-full border border-gray-200 rounded-xl px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500">
+        </div>
+        <div>
+          <label class="block text-sm font-medium text-gray-700 mb-1">Duration</label>
+          <select id="np-duration" class="w-full border border-gray-200 rounded-xl px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500">
+            <option value="1 month">1 Month</option>
+            <option value="3 months">3 Months</option>
+            <option value="6 months">6 Months</option>
+            <option value="12 months">12 Months</option>
+          </select>
+        </div>
+        <div>
+          <label class="block text-sm font-medium text-gray-700 mb-1">Features (one per line)</label>
+          <textarea id="np-features" rows="3" class="w-full border border-gray-200 rounded-xl px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500" placeholder="Up to 10 bookings/month\n24/7 support\nHealth monitoring"></textarea>
+        </div>
+      </div>
+      <div class="flex gap-3 mt-6">
+        <button onclick="closeModal()" class="flex-1 border border-gray-200 text-gray-600 py-2 rounded-xl text-sm font-medium hover:bg-gray-50 transition">Cancel</button>
+        <button onclick="createNewPlan()" class="flex-1 bg-purple-600 hover:bg-purple-700 text-white py-2 rounded-xl text-sm font-medium transition"><i class="fas fa-plus mr-1"></i>Create Plan</button>
+      </div>
+    </div>`);
+}
+window.addNewPlan = addNewPlan;
+
+async function createNewPlan() {
+  const name = document.getElementById('np-name')?.value?.trim();
+  const type = document.getElementById('np-type')?.value;
+  const price = parseFloat(document.getElementById('np-price')?.value || '0');
+  const duration = document.getElementById('np-duration')?.value;
+  const featRaw = document.getElementById('np-features')?.value || '';
+  const features = featRaw.split('\n').map(f => f.trim()).filter(Boolean);
+  if (!name || !price) { toast('Name and price are required', 'error'); return; }
+  const res = await API.post('/admin/packages', { name, type, price, duration, features });
+  if (res.success) { closeModal(); toast('Plan created successfully!', 'success'); showPage('admin-packages'); }
+  else toast(res.message || 'Creation failed', 'error');
+}
+window.createNewPlan = createNewPlan;
+
+async function editCommission() {
+  // Load current commission stats
+  const res = await API.get('/admin/commission');
+  const d = res.data || {};
+  showModal(`
+    <div class="p-6">
+      <div class="flex items-center justify-between mb-4">
+        <h3 class="text-lg font-bold text-gray-900">Commission Settings</h3>
+        <button onclick="closeModal()" class="p-1.5 hover:bg-gray-100 rounded-lg text-gray-400"><i class="fas fa-times"></i></button>
+      </div>
+      <div class="bg-blue-50 rounded-xl p-4 mb-4">
+        <div class="text-center">
+          <div class="text-4xl font-bold text-blue-600 mb-1">${d.commissionPercent || '10%'}</div>
+          <div class="text-sm text-blue-700">Current Platform Commission Rate</div>
+        </div>
+      </div>
+      <div class="space-y-3 mb-4">
+        <div class="flex justify-between items-center py-2 border-b border-gray-100">
+          <span class="text-sm text-gray-600">Total Commission Earned</span>
+          <span class="font-semibold text-green-600">${rupee(d.totalCommissionEarned || 0)}</span>
+        </div>
+        <div class="flex justify-between items-center py-2 border-b border-gray-100">
+          <span class="text-sm text-gray-600">Total Caretaker Payouts</span>
+          <span class="font-semibold text-blue-600">${rupee(d.totalCaretakerPayouts || 0)}</span>
+        </div>
+        <div class="flex justify-between items-center py-2">
+          <span class="text-sm text-gray-600">Caretaker Earnings Rate</span>
+          <span class="font-semibold text-gray-800">90% of booking value</span>
+        </div>
+      </div>
+      <div class="bg-amber-50 border border-amber-200 rounded-xl p-3 mb-4">
+        <p class="text-xs text-amber-800"><i class="fas fa-info-circle mr-1"></i>
+          The 10% commission applies to all caretaker bookings. Subscription plan payments (Basic, Premium, Emergency) are 100% platform revenue.
+        </p>
       </div>
       <div>
-        <div class="card p-4 mb-4">
-          <h3 class="font-bold text-gray-900 mb-3 text-sm"><i class="fas fa-layer-group mr-2 text-blue-600"></i>Map Legend</h3>
-          <div class="space-y-2 text-sm">
-            <div class="flex items-center gap-2"><span style="width:12px;height:12px;background:#22c55e;border-radius:50%;display:inline-block"></span>Available Caretaker</div>
-            <div class="flex items-center gap-2"><span style="width:12px;height:12px;background:#ef4444;border-radius:50%;display:inline-block"></span>Busy Caretaker</div>
-            <div class="flex items-center gap-2"><span style="width:12px;height:12px;background:#3b82f6;border-radius:50%;display:inline-block"></span>Patient Location</div>
-          </div>
+        <label class="block text-sm font-medium text-gray-700 mb-1">Commission Rate (%)</label>
+        <div class="flex gap-2">
+          <input id="comm-rate" type="number" value="10" min="1" max="30" class="flex-1 border border-gray-200 rounded-xl px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500">
+          <button onclick="closeModal();toast('Commission rate changes require a redeployment. Contact tech team.','warning')" class="bg-amber-500 hover:bg-amber-600 text-white px-4 py-2 rounded-xl text-sm font-medium transition">Request Change</button>
         </div>
-        <div class="card p-4">
-          <h3 class="font-bold text-gray-900 mb-3 text-sm"><i class="fas fa-user-nurse mr-2 text-green-600"></i>Nearby Caretakers</h3>
-          <div id="nearby-list" class="space-y-2 text-sm text-gray-500">Loading...</div>
+        <p class="text-xs text-gray-400 mt-1">Rate changes require code update + redeployment.</p>
+      </div>
+      <button onclick="closeModal()" class="w-full mt-4 border border-gray-200 text-gray-600 py-2 rounded-xl text-sm font-medium hover:bg-gray-50 transition">Close</button>
+    </div>`);
+}
+window.editCommission = editCommission;
+
+// ─────────────────────────────────────────────────────────────
+// ADMIN MAP
+// ─────────────────────────────────────────────────────────────
+async function renderAdminMap(el) {
+  el.innerHTML = `
+  <div class="max-w-screen-xl mx-auto px-4 py-6">
+    <div class="flex gap-6">
+      ${sidebar(adminLinks())}
+      <div class="flex-1 min-w-0">
+        ${mobileNav(adminLinks())}
+        <h2 class="text-xl font-bold text-gray-900 mb-4">GIS Platform Map</h2>
+        <div class="flex flex-wrap gap-3 mb-4">
+          <span class="flex items-center gap-1 text-sm"><div class="w-3 h-3 rounded-full bg-blue-500"></div>Caretaker (Lady)</span>
+          <span class="flex items-center gap-1 text-sm"><div class="w-3 h-3 rounded-full bg-indigo-500"></div>Caretaker (Gentleman)</span>
+          <span class="flex items-center gap-1 text-sm"><div class="w-3 h-3 rounded-full bg-red-500"></div>Patient</span>
+          <span class="flex items-center gap-1 text-sm"><div class="w-3 h-3 rounded-full bg-green-400"></div>Available</span>
+          <span class="flex items-center gap-1 text-sm"><div class="w-3 h-3 rounded-full bg-gray-400"></div>Busy</span>
         </div>
+        <div id="admin-map" class="w-full rounded-2xl overflow-hidden shadow-sm border border-gray-200" style="height:500px"></div>
       </div>
     </div>
   </div>`;
 
-  // Initialize Leaflet map
   setTimeout(async () => {
-    const map = L.map('care-map').setView([19.0760, 72.8777], 12);
-    L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', { attribution: '© OpenStreetMap contributors' }).addTo(map);
-
+    if (!window.L) return;
+    const map = L.map('admin-map').setView([19.0760, 72.8777], 11);
+    L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', { attribution: '© OpenStreetMap' }).addTo(map);
     const res = await API.get('/admin/map/locations');
-    const data = res.data;
-
-    const nearbyRes = await API.get('/caretakers/nearby?lat=19.0760&lng=72.8777&radius=15');
-    const nearby = nearbyRes.data || [];
-
-    const nearbyList = document.getElementById('nearby-list');
-    if (nearbyList) {
-      nearbyList.innerHTML = nearby.length ? nearby.map(ct=>`
-      <div class="p-2 rounded-xl bg-gray-50 border border-gray-100">
-        <div class="font-semibold text-gray-800 text-xs">${ct.name}</div>
-        <div class="text-xs text-gray-400">${ct.distance} km away • ${ct.area}</div>
-        <div class="text-xs ${ct.isAvailable?'text-green-600':'text-red-500'} font-medium">${ct.isAvailable?'Available':'Busy'}</div>
-      </div>`).join('') : '<div class="text-xs text-gray-400">No caretakers nearby</div>';
+    if (res.success) {
+      res.data.caretakers.forEach(ct => {
+        const color = ct.gender === 'female' ? '#ec4899' : '#3b82f6';
+        const avail = ct.isAvailable ? '#22c55e' : '#9ca3af';
+        L.circleMarker([ct.lat, ct.lng], { color: avail, radius: 12, fillColor: color, fillOpacity: 0.85, weight: 2 })
+          .addTo(map)
+          .bindPopup(`<strong>${ct.name}</strong><br>${ct.gender === 'female' ? '👩 Lady' : '👨 Gentleman'}<br>⭐ ${ct.rating}<br>📍 ${ct.area}<br>${ct.isAvailable ? '✅ Available' : '❌ Busy'}<br>Bookings: ${ct.totalBookings || 0}`);
+      });
+      res.data.patients.forEach(pt => {
+        L.circleMarker([pt.lat, pt.lng], { color: '#dc2626', radius: 12, fillColor: '#ef4444', fillOpacity: 0.85, weight: 2 })
+          .addTo(map).bindPopup(`<strong>${pt.name}</strong><br>🏠 Patient<br>📍 ${pt.address}`);
+      });
     }
-
-    // Add caretaker markers
-    (data?.caretakers || []).forEach(ct => {
-      const color = ct.isAvailable ? '#22c55e' : '#ef4444';
-      const icon = L.divIcon({ html: `<div style="background:${color};color:#fff;border-radius:50%;width:32px;height:32px;display:flex;align-items:center;justify-content:center;border:2px solid #fff;box-shadow:0 2px 8px rgba(0,0,0,.3);font-size:.7rem;font-weight:700">${ct.name[0]}</div>`, iconSize:[32,32], className:'' });
-      L.marker([ct.lat, ct.lng], { icon }).bindPopup(`<b>${ct.name}</b><br>${ct.area}<br>⭐ ${ct.rating}<br>${ct.isAvailable?'✅ Available':'❌ Busy'}`).addTo(map);
-    });
-
-    // Add patient markers
-    (data?.patients || []).forEach(pt => {
-      const icon = L.divIcon({ html: `<div style="background:#3b82f6;color:#fff;border-radius:50%;width:32px;height:32px;display:flex;align-items:center;justify-content:center;border:2px solid #fff;box-shadow:0 2px 8px rgba(0,0,0,.3);font-size:.7rem;font-weight:700">${pt.name[0]}</div>`, iconSize:[32,32], className:'' });
-      L.marker([pt.lat, pt.lng], { icon }).bindPopup(`<b>${pt.name}</b><br>Patient<br>${pt.address}`).addTo(map);
-    });
-  }, 200);
+  }, 400);
 }
 
-// ── ADMIN PAGES ───────────────────────────────────────────────
-async function renderAdminUsers() {
-  const res = await API.get('/users');
-  const list = res.data || [];
-  document.getElementById('page-content').innerHTML = `
-  <div class="dashboard-layout page">
-    ${adminSidebar('users')}
-    <div class="dashboard-content">
-      <h1 class="text-2xl font-poppins font-bold text-gray-900 mb-6">User Management</h1>
-      <div class="table-wrapper">
-        <div class="p-4 border-b border-gray-100 flex items-center justify-between">
-          <input class="form-control w-64" placeholder="Search users..." oninput="filterUsersTable(this.value)" />
-          <span class="text-sm text-gray-500">${list.length} users</span>
-        </div>
-        <table class="data-table" id="users-table">
-          <thead><tr><th>Name</th><th>Email</th><th>Role</th><th>City</th><th>Status</th><th>Joined</th><th>Actions</th></tr></thead>
-          <tbody>
-            ${list.map(u=>`
-            <tr>
-              <td><div class="flex items-center gap-2"><div class="w-8 h-8 bg-blue-100 rounded-full flex items-center justify-center text-blue-700 font-bold text-xs">${u.name[0]}</div><span class="font-medium text-sm">${u.name}</span></div></td>
-              <td class="text-sm text-gray-600">${u.email}</td>
-              <td>${roleBadge(u.role)}</td>
-              <td class="text-sm text-gray-600">${u.city||'-'}</td>
-              <td><span class="badge ${u.isActive?'badge-approved':'badge-cancelled'}">${u.isActive?'Active':'Inactive'}</span></td>
-              <td class="text-xs text-gray-400">${new Date(u.createdAt).toLocaleDateString('en-IN')}</td>
-              <td>
-                <button onclick="toast('User deactivated: ${u.name}','warning')" class="btn btn-ghost btn-sm text-red-500"><i class="fas fa-ban text-xs"></i></button>
-              </td>
-            </tr>`).join('')}
-          </tbody>
-        </table>
-      </div>
-    </div>
-  </div>`;
-}
-
-function filterUsersTable(q) {
-  document.querySelectorAll('#users-table tbody tr').forEach(row => {
-    row.style.display = q ? row.textContent.toLowerCase().includes(q.toLowerCase()) ? '' : 'none' : '';
-  });
-}
-
-async function renderAdminKYC() {
-  const res = await API.get('/admin/kyc?status=pending');
-  const list = res.data || [];
-  document.getElementById('page-content').innerHTML = `
-  <div class="dashboard-layout page">
-    ${adminSidebar('kyc')}
-    <div class="dashboard-content">
-      <h1 class="text-2xl font-poppins font-bold text-gray-900 mb-2">KYC Verification</h1>
-      <p class="text-gray-500 text-sm mb-6">${list.length} pending caretaker verifications</p>
-      ${list.length ? list.map(ct=>`
-      <div class="card p-5 mb-4">
-        <div class="flex items-start justify-between flex-wrap gap-3">
-          <div class="flex items-center gap-3">
-            <div class="profile-avatar">${ct.name[0]}</div>
-            <div>
-              <div class="font-bold text-gray-900">${ct.name}</div>
-              <div class="text-sm text-gray-500">${ct.email} • ${ct.phone}</div>
-              <div class="text-xs text-gray-400">${ct.area}, ${ct.city}</div>
-              <div class="flex flex-wrap gap-1 mt-2">${ct.skills.map(skillChip).join('')}</div>
-            </div>
-          </div>
-          <div class="flex gap-2">
-            <button onclick="processKYC('${ct.id}','approved')" class="btn btn-success btn-sm"><i class="fas fa-check mr-1"></i>Approve KYC</button>
-            <button onclick="processKYC('${ct.id}','rejected')" class="btn btn-danger btn-sm"><i class="fas fa-times mr-1"></i>Reject</button>
-          </div>
-        </div>
-      </div>`).join('') : '<div class="card p-10 text-center text-gray-400"><i class="fas fa-check-circle text-4xl mb-3 block text-green-400"></i>All KYC applications processed!</div>'}
-    </div>
-  </div>`;
-}
-
-async function processKYC(id, status) {
-  const res = await API.put('/admin/kyc/' + id, { status });
-  if (res.success) { toast('KYC ' + status, status === 'approved' ? 'success' : 'warning'); showPage('admin-kyc'); }
-}
-
-async function renderAdminDoctors() {
-  const res = await API.get('/admin/doctor-approvals');
-  const list = res.data || [];
-  document.getElementById('page-content').innerHTML = `
-  <div class="dashboard-layout page">
-    ${adminSidebar('doctors')}
-    <div class="dashboard-content">
-      <h1 class="text-2xl font-poppins font-bold text-gray-900 mb-2">Doctor Approvals</h1>
-      <p class="text-gray-500 text-sm mb-6">${list.length} pending doctor verifications</p>
-      ${list.length ? list.map(doc=>`
-      <div class="card p-5 mb-4">
-        <div class="flex items-start justify-between flex-wrap gap-3">
-          <div>
-            <div class="font-bold text-gray-900">${doc.name}</div>
-            <div class="text-sm text-blue-600 font-medium">${doc.specialization}</div>
-            <div class="text-xs text-gray-500">${doc.qualification}</div>
-            <div class="text-xs text-gray-400">${doc.hospitalName} • License: ${doc.licenseNumber}</div>
-          </div>
-          <div class="flex gap-2">
-            <button onclick="approveDoctor('${doc.id}','approved')" class="btn btn-success btn-sm"><i class="fas fa-check mr-1"></i>Approve</button>
-            <button onclick="approveDoctor('${doc.id}','rejected')" class="btn btn-danger btn-sm"><i class="fas fa-times mr-1"></i>Reject</button>
-          </div>
-        </div>
-      </div>`).join('') : '<div class="card p-10 text-center text-gray-400"><i class="fas fa-check-circle text-4xl mb-3 block text-green-400"></i>No pending approvals!</div>'}
-    </div>
-  </div>`;
-}
-
-async function approveDoctor(id, status) {
-  const res = await API.put('/admin/doctor-approvals/' + id, { status });
-  if (res.success) { toast('Doctor ' + status, status === 'approved' ? 'success' : 'warning'); showPage('admin-doctors'); }
-}
-
-async function renderAdminAnalytics() {
-  const res = await API.get('/admin/analytics/revenue');
-  const data = res.data;
-  document.getElementById('page-content').innerHTML = `
-  <div class="dashboard-layout page">
-    ${adminSidebar('analytics')}
-    <div class="dashboard-content">
-      <h1 class="text-2xl font-poppins font-bold text-gray-900 mb-6">Revenue Analytics</h1>
-      <div class="stats-grid mb-6">
-        <div class="card-stat"><div class="stat-icon mb-3" style="background:#ecfdf5;color:#059669"><i class="fas fa-indian-rupee-sign"></i></div><div class="text-2xl font-bold">${fmtCurrency(data.total)}</div><div class="text-sm text-gray-500">Total Revenue</div></div>
-        <div class="card-stat"><div class="stat-icon mb-3" style="background:#eff6ff;color:#2563eb"><i class="fas fa-crown"></i></div><div class="text-2xl font-bold">${fmtCurrency(data.byPlan.premium)}</div><div class="text-sm text-gray-500">Premium Plan Revenue</div></div>
-        <div class="card-stat"><div class="stat-icon mb-3" style="background:#faf5ff;color:#7c3aed"><i class="fas fa-shield-halved"></i></div><div class="text-2xl font-bold">${fmtCurrency(data.byPlan.basic)}</div><div class="text-sm text-gray-500">Basic Plan Revenue</div></div>
-      </div>
-      <div class="card p-5">
-        <h3 class="font-bold text-gray-900 mb-4">Monthly Revenue Trend</h3>
-        <canvas id="analyticsChart" height="120"></canvas>
-      </div>
-    </div>
-  </div>`;
+// ─────────────────────────────────────────────────────────────
+// INIT
+// ─────────────────────────────────────────────────────────────
+window.addEventListener('DOMContentLoaded', () => {
   setTimeout(() => {
-    const months = Object.keys(data.monthly);
-    const values = Object.values(data.monthly);
-    drawBarChart('analyticsChart', months, values, '#2563eb');
-  }, 100);
-}
+    const ls = document.getElementById('loading-screen');
+    const ma = document.getElementById('main-app');
+    if (ls) ls.style.opacity = '0';
+    if (ls) setTimeout(() => ls && ls.remove(), 400);
+    if (ma) ma.classList.remove('hidden');
+    initAuth();
+  }, 1200);
+});
 
-// ── PROFILE ──────────────────────────────────────────────────
-async function renderProfile() {
-  const u = State.user;
-  document.getElementById('page-content').innerHTML = `
-  <div class="page p-6 max-w-3xl mx-auto">
-    <h1 class="text-2xl font-poppins font-bold text-gray-900 mb-6">My Profile</h1>
-    <div class="card p-6 mb-5">
-      <div class="flex items-center gap-4 mb-6">
-        <div class="profile-avatar text-3xl">${u.name[0]}</div>
-        <div>
-          <h2 class="text-xl font-bold text-gray-900">${u.name}</h2>
-          <div class="text-sm text-gray-500">${u.email} • ${u.phone}</div>
-          <div class="mt-1">${roleBadge(u.role)}</div>
-        </div>
-      </div>
-      <form onsubmit="updateProfile(event)">
-        <div class="grid grid-cols-2 gap-4 mb-4">
-          <div class="form-group"><label class="form-label">Full Name</label><input name="name" class="form-control" value="${u.name}" required /></div>
-          <div class="form-group"><label class="form-label">Phone</label><input name="phone" class="form-control" value="${u.phone}" /></div>
-          <div class="form-group"><label class="form-label">City</label><select name="city" class="form-control form-select"><option ${u.city==='Mumbai'?'selected':''}>Mumbai</option><option ${u.city==='Thane'?'selected':''}>Thane</option><option ${u.city==='Navi Mumbai'?'selected':''}>Navi Mumbai</option></select></div>
-          <div class="form-group"><label class="form-label">Area</label><input name="area" class="form-control" value="${u.area||''}" /></div>
-        </div>
-        <button type="submit" class="btn btn-primary"><i class="fas fa-save mr-1"></i>Update Profile</button>
-      </form>
-    </div>
-  </div>`;
-}
-
-async function updateProfile(e) {
-  e.preventDefault();
-  const form = e.target;
-  const res = await API.put('/users/' + State.user.id, { name: form.name.value, phone: form.phone.value, city: form.city.value, area: form.area.value });
-  if (res.success) { State.user.name = form.name.value; initAuthUI(); toast('Profile updated!', 'success'); }
-  else toast(res.message, 'error');
-}
-
-function renderSettings() {
-  document.getElementById('page-content').innerHTML = `
-  <div class="page p-6 max-w-3xl mx-auto">
-    <h1 class="text-2xl font-poppins font-bold text-gray-900 mb-6">Settings</h1>
-    <div class="card p-6 mb-4">
-      <h3 class="font-bold text-gray-900 mb-4">Notification Preferences</h3>
-      ${['Email Notifications','SMS Alerts','Push Notifications','Emergency Alerts','Medicine Reminders','Booking Updates'].map(item=>`
-      <div class="flex items-center justify-between py-3 border-b border-gray-100">
-        <span class="text-sm text-gray-700">${item}</span>
-        <label class="relative inline-flex items-center cursor-pointer">
-          <input type="checkbox" checked class="sr-only peer" />
-          <div class="w-11 h-6 bg-gray-200 rounded-full peer-checked:bg-blue-600 after:content-[''] after:absolute after:top-0.5 after:left-[2px] after:w-5 after:h-5 after:bg-white after:rounded-full after:transition-all peer-checked:after:translate-x-full"></div>
-        </label>
-      </div>`).join('')}
-    </div>
-    <div class="card p-6">
-      <h3 class="font-bold text-gray-900 mb-4">Security</h3>
-      <button onclick="toast('Password reset email sent!','success')" class="btn btn-outline btn-sm mb-3 block">Change Password</button>
-      <button onclick="logout()" class="btn btn-danger btn-sm"><i class="fas fa-sign-out-alt mr-1"></i>Logout All Devices</button>
-    </div>
-  </div>`;
-}
-
-// ── SIDEBAR HELPERS ──────────────────────────────────────────
-function roleSidebar(role, active) {
-  const menus = {
-    family_member: [
-      {id:'home',icon:'fa-gauge',label:'Dashboard',page:'family-dashboard'},
-      {id:'caretakers',icon:'fa-user-nurse',label:'Find Caretakers',page:'caretakers-list'},
-      {id:'doctors',icon:'fa-user-doctor',label:'Doctors',page:'doctors-list'},
-      {id:'bookings',icon:'fa-calendar-check',label:'Bookings',page:'bookings'},
-      {id:'health',icon:'fa-heart-pulse',label:'Health Logs',page:'health-logs'},
-      {id:'medicines',icon:'fa-pills',label:'Medicines',page:'medicines'},
-      {id:'emergency',icon:'fa-exclamation-triangle',label:'Emergency SOS',page:'emergency'},
-      {id:'video',icon:'fa-video',label:'Video Consult',page:'video-consultation'},
-      {id:'map',icon:'fa-map-marker-alt',label:'Track Caretaker',page:'map-view'},
-      {id:'payments',icon:'fa-credit-card',label:'Payments',page:'payments'},
-      {id:'reviews',icon:'fa-star',label:'Reviews',page:'reviews'},
-    ],
-    doctor: [
-      {id:'home',icon:'fa-gauge',label:'Dashboard',page:'doctor-dashboard'},
-      {id:'health',icon:'fa-heart-pulse',label:'Patient Health',page:'health-logs'},
-      {id:'video',icon:'fa-video',label:'Video Consultation',page:'video-consultation'},
-      {id:'medicines',icon:'fa-pills',label:'Prescriptions',page:'medicines'},
-      {id:'emergency',icon:'fa-exclamation-triangle',label:'Emergencies',page:'emergency'},
-      {id:'reviews',icon:'fa-star',label:'My Reviews',page:'reviews'},
-    ],
-    caretaker: [
-      {id:'home',icon:'fa-gauge',label:'Dashboard',page:'caretaker-dashboard'},
-      {id:'bookings',icon:'fa-calendar-check',label:'My Bookings',page:'bookings'},
-      {id:'health',icon:'fa-heart-pulse',label:'Log Vitals',page:'health-logs'},
-      {id:'medicines',icon:'fa-pills',label:'Medicine Schedule',page:'medicines'},
-      {id:'map',icon:'fa-map-marker-alt',label:'My Location',page:'map-view'},
-      {id:'payments',icon:'fa-credit-card',label:'Earnings',page:'payments'},
-      {id:'reviews',icon:'fa-star',label:'My Reviews',page:'reviews'},
-    ],
-    patient: [
-      {id:'home',icon:'fa-gauge',label:'My Health',page:'patient-dashboard'},
-      {id:'health',icon:'fa-heart-pulse',label:'Vitals',page:'health-logs'},
-      {id:'medicines',icon:'fa-pills',label:'Medicines',page:'medicines'},
-      {id:'emergency',icon:'fa-exclamation-triangle',label:'SOS Emergency',page:'emergency'},
-    ]
-  };
-  const links = menus[role] || [];
-  return `
-  <div class="sidebar">
-    <div class="pt-4 pb-2">
-      <div class="px-5 mb-4">
-        <div class="flex items-center gap-3 p-3 rounded-xl bg-white/10">
-          <div class="w-10 h-10 rounded-full bg-white/20 flex items-center justify-center text-white font-bold">${State.user?.name?.[0]||'U'}</div>
-          <div><div class="text-sm font-bold text-white">${State.user?.name||'User'}</div><div class="text-xs text-blue-200 capitalize">${role.replace(/_/g,' ')}</div></div>
-        </div>
-      </div>
-      <div class="sidebar-section">Navigation</div>
-      ${links.map(l=>`<a onclick="showPage('${l.page}')" class="sidebar-link ${active===l.id?'active':''}"><i class="fas ${l.icon}"></i>${l.label}</a>`).join('')}
-      <div class="sidebar-section mt-4">Account</div>
-      <a onclick="showPage('profile')" class="sidebar-link"><i class="fas fa-user"></i>Profile</a>
-      <a onclick="showPage('settings')" class="sidebar-link"><i class="fas fa-cog"></i>Settings</a>
-      <a onclick="logout()" class="sidebar-link" style="color:rgba(255,100,100,.8)"><i class="fas fa-sign-out-alt"></i>Logout</a>
-    </div>
-  </div>`;
-}
-
-// ── VITAL HELPERS ─────────────────────────────────────────────
-function getVitalClass(type, val) {
-  if (type === 'bp') {
-    const sys = parseInt((val||'120/80').split('/')[0]);
-    if (sys > 140) return 'vital-danger';
-    if (sys > 130) return 'vital-warning';
-    return 'vital-normal';
-  }
-  if (type === 'sugar') {
-    if (val > 180 || val < 70) return 'vital-danger';
-    if (val > 140) return 'vital-warning';
-    return 'vital-normal';
-  }
-  if (type === 'pulse') {
-    if (val > 100 || val < 50) return 'vital-danger';
-    if (val > 90) return 'vital-warning';
-    return 'vital-normal';
-  }
-  return '';
-}
-
-function getBPColorClass(bp) {
-  const sys = parseInt((bp||'').split('/')[0]);
-  if (sys > 140) return 'bg-red-100 text-red-700';
-  if (sys > 130) return 'bg-yellow-100 text-yellow-700';
-  return 'bg-green-100 text-green-700';
-}
-
-function getSugarColorClass(val) {
-  if (val > 180 || val < 70) return 'bg-red-100 text-red-700';
-  if (val > 140) return 'bg-yellow-100 text-yellow-700';
-  return 'bg-green-100 text-green-700';
-}
-
-// ── CHART HELPERS ─────────────────────────────────────────────
-function drawPieChart(id, labels, data, colors) {
-  const el = document.getElementById(id);
-  if (!el) return;
-  new Chart(el, { type: 'doughnut', data: { labels, datasets: [{ data, backgroundColor: colors, borderWidth: 2, borderColor: '#fff' }] }, options: { responsive: true, plugins: { legend: { position: 'bottom', labels: { font: { size: 11 } } } }, cutout: '60%' } });
-}
-
-function drawBarChart(id, labels, data, color) {
-  const el = document.getElementById(id);
-  if (!el) return;
-  new Chart(el, { type: 'bar', data: { labels, datasets: [{ label: 'Amount (₹)', data, backgroundColor: color + '90', borderColor: color, borderWidth: 2, borderRadius: 6 }] }, options: { responsive: true, plugins: { legend: { display: false } }, scales: { y: { beginAtZero: true } } } });
-}
-
-// ── DATE HELPERS ─────────────────────────────────────────────
-function fmtDate(dateStr) {
-  if (!dateStr) return '—';
-  const d = new Date(dateStr);
-  return d.toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' });
-}
-function fmtDateTime(dateStr) {
-  if (!dateStr) return '—';
-  const d = new Date(dateStr);
-  return d.toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' }) + ' ' +
-         d.toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' });
-}
-
-// ── VIDEO CONSULTATION PAGE ───────────────────────────────────
-async function renderVideoConsultation() {
-  document.getElementById('page-content').innerHTML = `
-  <div class="page p-6 max-w-5xl mx-auto">
-    <h1 class="text-2xl font-poppins font-bold text-gray-900 mb-2">Video Consultation</h1>
-    <p class="text-gray-500 text-sm mb-6">Connect with doctors via secure video call</p>
-
-    <!-- Call Area -->
-    <div class="grid grid-cols-1 lg:grid-cols-3 gap-6 mb-6">
-      <!-- Video Frame -->
-      <div class="lg:col-span-2">
-        <div class="card p-4">
-          <div id="video-area" class="bg-gray-900 rounded-xl overflow-hidden" style="height:360px;display:flex;align-items:center;justify-content:center;flex-direction:column;gap:1rem">
-            <div class="text-center text-white">
-              <div class="w-24 h-24 rounded-full bg-white/10 flex items-center justify-center mx-auto mb-4">
-                <i class="fas fa-video text-4xl text-blue-400"></i>
-              </div>
-              <p class="text-lg font-semibold mb-1">Ready for consultation</p>
-              <p class="text-sm text-gray-400">Select a doctor and start your call</p>
-            </div>
-          </div>
-          <!-- Controls -->
-          <div class="flex items-center justify-center gap-4 mt-4">
-            <button id="btn-mic" onclick="toggleMic()" class="w-12 h-12 rounded-full bg-gray-100 hover:bg-gray-200 flex items-center justify-center text-gray-700 transition" title="Toggle Mic">
-              <i class="fas fa-microphone"></i>
-            </button>
-            <button id="btn-cam" onclick="toggleCam()" class="w-12 h-12 rounded-full bg-gray-100 hover:bg-gray-200 flex items-center justify-center text-gray-700 transition" title="Toggle Camera">
-              <i class="fas fa-video"></i>
-            </button>
-            <button id="btn-call" onclick="startCall()" class="w-14 h-14 rounded-full bg-green-500 hover:bg-green-600 flex items-center justify-center text-white text-xl transition shadow-lg" title="Start Call">
-              <i class="fas fa-phone"></i>
-            </button>
-            <button onclick="endCall()" class="w-12 h-12 rounded-full bg-red-500 hover:bg-red-600 flex items-center justify-center text-white transition" title="End Call">
-              <i class="fas fa-phone-slash"></i>
-            </button>
-            <button onclick="toggleChat()" class="w-12 h-12 rounded-full bg-blue-100 hover:bg-blue-200 flex items-center justify-center text-blue-700 transition" title="Chat">
-              <i class="fas fa-comments"></i>
-            </button>
-          </div>
-        </div>
-      </div>
-
-      <!-- Doctor List -->
-      <div class="card p-4">
-        <h3 class="font-bold text-gray-900 mb-3">Available Doctors</h3>
-        <div id="video-doctor-list" class="space-y-3">
-          <div class="skeleton h-16 rounded-xl"></div>
-          <div class="skeleton h-16 rounded-xl"></div>
-          <div class="skeleton h-16 rounded-xl"></div>
-        </div>
-      </div>
-    </div>
-
-    <!-- Call History -->
-    <div class="card p-5">
-      <h3 class="font-bold text-gray-900 mb-4">Consultation History</h3>
-      <div class="space-y-3">
-        ${[
-          { doctor: 'Dr. Priya Iyer', spec: 'Cardiologist', date: '22 Apr 2026', duration: '18 min', status: 'completed' },
-          { doctor: 'Dr. Arun Mehta', spec: 'General Physician', date: '15 Apr 2026', duration: '12 min', status: 'completed' },
-          { doctor: 'Dr. Seema Rao', spec: 'Neurologist', date: '8 Apr 2026', duration: '25 min', status: 'completed' },
-          { doctor: 'Dr. Priya Iyer', spec: 'Cardiologist', date: '1 Apr 2026', duration: '—', status: 'missed' },
-        ].map(h => `
-        <div class="flex items-center justify-between p-3 rounded-xl border border-gray-100 hover:bg-gray-50 transition">
-          <div class="flex items-center gap-3">
-            <div class="w-10 h-10 rounded-full bg-gradient-to-br from-blue-500 to-indigo-600 flex items-center justify-center text-white font-bold text-sm">${h.doctor.split(' ')[1][0]}</div>
-            <div>
-              <div class="font-semibold text-gray-900 text-sm">${h.doctor}</div>
-              <div class="text-xs text-gray-500">${h.spec} • ${h.date}</div>
-            </div>
-          </div>
-          <div class="text-right">
-            <div class="text-xs text-gray-500">${h.duration}</div>
-            <span class="badge ${h.status === 'completed' ? 'badge-completed' : 'badge-cancelled'}">${h.status}</span>
-          </div>
-          ${h.status === 'completed' ? `<button onclick="toast('Prescription downloaded','success')" class="ml-3 btn btn-outline btn-sm"><i class="fas fa-download mr-1"></i>Rx</button>` : ''}
-        </div>`).join('')}
-      </div>
-    </div>
-  </div>`;
-
-  // Load doctors for video
-  const res = await API.get('/doctors?approved=true');
-  const docs = res.data || [];
-  document.getElementById('video-doctor-list').innerHTML = docs.slice(0, 4).map(d => `
-  <div onclick="selectDoctorForCall('${d.id}','${d.name}')" class="flex items-center gap-3 p-3 rounded-xl border-2 border-gray-100 hover:border-blue-300 hover:bg-blue-50 cursor-pointer transition">
-    <div class="w-10 h-10 rounded-full bg-gradient-to-br from-blue-500 to-indigo-600 flex items-center justify-center text-white font-bold flex-shrink-0">${d.name[0]}</div>
-    <div class="flex-1 min-w-0">
-      <div class="font-semibold text-gray-900 text-sm truncate">${d.name}</div>
-      <div class="text-xs text-gray-500 truncate">${d.specialization}</div>
-      <div class="flex items-center gap-1 mt-0.5">
-        <span class="w-2 h-2 rounded-full bg-green-400 inline-block"></span>
-        <span class="text-xs text-green-600">Online</span>
-      </div>
-    </div>
-    <span class="text-xs text-gray-400">₹${d.consultationFee}</span>
-  </div>`).join('') || '<p class="text-gray-400 text-sm text-center py-4">No doctors available</p>';
-}
-
-let selectedDoctor = null;
-function selectDoctorForCall(id, name) {
-  selectedDoctor = { id, name };
-  document.querySelectorAll('#video-doctor-list > div').forEach(el => el.classList.remove('border-blue-500','bg-blue-50'));
-  toast(`Selected ${name} for consultation`, 'info');
-}
-function startCall() {
-  if (!selectedDoctor) { toast('Please select a doctor first', 'warning'); return; }
-  document.getElementById('video-area').innerHTML = `
-    <div class="w-full h-full bg-gradient-to-br from-blue-900 to-indigo-900 flex items-center justify-center relative">
-      <div class="text-center text-white">
-        <div class="w-20 h-20 rounded-full bg-white/20 flex items-center justify-center mx-auto mb-4 animate-pulse">
-          <span class="text-3xl font-bold">${selectedDoctor.name[0]}</span>
-        </div>
-        <p class="text-lg font-bold">${selectedDoctor.name}</p>
-        <p class="text-sm text-blue-300 mb-4">Connecting...</p>
-        <div class="flex justify-center gap-1">
-          <div class="w-2 h-2 bg-blue-300 rounded-full animate-bounce" style="animation-delay:0ms"></div>
-          <div class="w-2 h-2 bg-blue-300 rounded-full animate-bounce" style="animation-delay:150ms"></div>
-          <div class="w-2 h-2 bg-blue-300 rounded-full animate-bounce" style="animation-delay:300ms"></div>
-        </div>
-      </div>
-      <div class="absolute bottom-4 right-4 w-24 h-18 bg-gray-800 rounded-lg border-2 border-white/30 flex items-center justify-center text-white text-xs">You</div>
-    </div>`;
-  toast('Connecting to ' + selectedDoctor.name + '...', 'info');
-  setTimeout(() => { toast('Connected! Video consultation started (WebRTC/Agora integration ready)', 'success'); }, 2000);
-}
-function endCall() {
-  document.getElementById('video-area').innerHTML = `
-    <div class="text-center text-white">
-      <i class="fas fa-phone-slash text-4xl text-gray-400 mb-3 block"></i>
-      <p class="text-gray-400">Call ended</p>
-    </div>`;
-  toast('Call ended', 'info');
-  selectedDoctor = null;
-}
-let micOn = true, camOn = true;
-function toggleMic() {
-  micOn = !micOn;
-  const btn = document.getElementById('btn-mic');
-  btn.innerHTML = `<i class="fas fa-microphone${micOn ? '' : '-slash'}"></i>`;
-  btn.className = `w-12 h-12 rounded-full ${micOn ? 'bg-gray-100 hover:bg-gray-200 text-gray-700' : 'bg-red-100 text-red-600'} flex items-center justify-center transition`;
-  toast('Microphone ' + (micOn ? 'on' : 'off'), 'info');
-}
-function toggleCam() {
-  camOn = !camOn;
-  const btn = document.getElementById('btn-cam');
-  btn.innerHTML = `<i class="fas fa-video${camOn ? '' : '-slash'}"></i>`;
-  btn.className = `w-12 h-12 rounded-full ${camOn ? 'bg-gray-100 hover:bg-gray-200 text-gray-700' : 'bg-red-100 text-red-600'} flex items-center justify-center transition`;
-  toast('Camera ' + (camOn ? 'on' : 'off'), 'info');
-}
-function toggleChat() {
-  toast('Chat panel: In a real app, this opens a real-time chat (Socket.io/Firebase)', 'info');
-}
-
-// ── MISC ──────────────────────────────────────────────────────
-async function toggleAvailability() {
-  toast('Availability updated!', 'success');
-}
-
-// ── INIT ──────────────────────────────────────────────────────
-async function init() {
-  // Check saved session
-  const savedToken = localStorage.getItem('cc_token');
-  const savedUser = localStorage.getItem('cc_user');
-  if (savedToken && savedUser) {
-    try {
-      State.token = savedToken;
-      State.user = JSON.parse(savedUser);
-      initAuthUI();
-    } catch { localStorage.clear(); }
-  }
-
-  // Hide loading screen
-  setTimeout(() => {
-    document.getElementById('loading-screen').style.opacity = '0';
-    setTimeout(() => {
-      document.getElementById('loading-screen').style.display = 'none';
-      document.getElementById('main-app').classList.remove('hidden');
-      if (State.user) routeToDashboard();
-      else showPage('landing');
-    }, 400);
-  }, 1800);
-
-  // Close dropdowns on outside click
-  document.addEventListener('click', (e) => {
-    if (!e.target.closest('#user-menu-container')) document.getElementById('user-dropdown').classList.add('hidden');
-    if (!e.target.closest('#notifications-panel') && !e.target.closest('[onclick="toggleNotifications()"]')) document.getElementById('notifications-panel').classList.add('hidden');
-  });
-}
-
-init();
+// Expose global functions
+Object.assign(window, {
+  login, logout, register, forgotPassword, resetPassword, verifyOTP,
+  toggleNotifications, markAllRead, toggleUserMenu, toggleMobileMenu, closeMobileMenu,
+  showPage, loadCaretakers
+});

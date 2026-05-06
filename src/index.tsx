@@ -152,7 +152,7 @@ function getHTML(): string {
         <div class="max-w-screen-xl mx-auto px-4">
           <div class="flex items-center justify-between h-16">
             <!-- Logo -->
-            <div class="flex items-center gap-3 cursor-pointer" onclick="navigateTo('landing')">
+            <div class="flex items-center gap-3 cursor-pointer" onclick="showPage('landing')">
               <div class="w-9 h-9 bg-gradient-to-br from-blue-600 to-indigo-700 rounded-lg flex items-center justify-center">
                 <i class="fas fa-heart-pulse text-white text-sm"></i>
               </div>

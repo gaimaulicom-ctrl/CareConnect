@@ -16,17 +16,30 @@ notificationRoutes.get('/', (c) => {
   return c.json({ success: true, data: filtered.slice(0, 50), unreadCount: filtered.filter(n => !n.isRead).length })
 })
 
+// ── specific route BEFORE parameterised /:id/read ──────────────────────────
+notificationRoutes.put('/mark-all-read', async (c) => {
+  let userId: string | undefined
+  try {
+    const body = await c.req.json()
+    userId = body?.userId
+  } catch {
+    // body is optional – fall back to query param
+    userId = c.req.query('userId')
+  }
+  if (userId) {
+    notifications.filter(n => n.userId === userId).forEach(n => n.isRead = true)
+  } else {
+    notifications.forEach(n => n.isRead = true)
+  }
+  return c.json({ success: true, message: 'All notifications marked as read' })
+})
+
+// ── parameterised route AFTER specific routes ────────────────────────────────
 notificationRoutes.put('/:id/read', (c) => {
   const notif = notifications.find(n => n.id === c.req.param('id'))
   if (!notif) return c.json({ success: false, message: 'Not found' }, 404)
   notif.isRead = true
   return c.json({ success: true, message: 'Marked as read' })
-})
-
-notificationRoutes.put('/mark-all-read', async (c) => {
-  const { userId } = await c.req.json()
-  notifications.filter(n => n.userId === userId).forEach(n => n.isRead = true)
-  return c.json({ success: true, message: 'All notifications marked as read' })
 })
 
 notificationRoutes.post('/', async (c) => {

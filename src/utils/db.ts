@@ -1,10 +1,81 @@
 /**
  * In-Memory Database Simulation
  * Production: Replace with Cloudflare D1 or external PostgreSQL/MongoDB
- * This provides realistic mock data for demonstration and development
  */
 
 import type { UserRole } from '../middleware/auth'
+
+// ─── Commission Config ──────────────────────────────────────────────────────
+export const COMMISSION_RATE = 0.10 // 10% platform commission
+
+// ─── Package Pricing ────────────────────────────────────────────────────────
+export interface PackagePlan {
+  id: string
+  name: string
+  type: 'basic' | 'premium' | 'emergency'
+  price: number
+  duration: string // e.g. "1 month", "3 months"
+  features: string[]
+  isActive: boolean
+  updatedAt: string
+}
+
+export const packagePlans: PackagePlan[] = [
+  {
+    id: 'plan_basic',
+    name: 'Basic Care',
+    type: 'basic',
+    price: 1999,
+    duration: '1 month',
+    features: [
+      'Up to 5 caretaker bookings/month',
+      'Health log monitoring',
+      'Medicine reminders',
+      'Email support',
+      '1 doctor consultation'
+    ],
+    isActive: true,
+    updatedAt: '2024-01-01T00:00:00Z'
+  },
+  {
+    id: 'plan_premium',
+    name: 'Premium Care',
+    type: 'premium',
+    price: 4999,
+    duration: '3 months',
+    features: [
+      'Unlimited caretaker bookings',
+      'Priority smart matching',
+      'Advanced health analytics',
+      'GPS live tracking',
+      'Video consultations (5/month)',
+      '24/7 emergency support',
+      'Dedicated relationship manager',
+      'Unlimited doctor consultations'
+    ],
+    isActive: true,
+    updatedAt: '2024-01-01T00:00:00Z'
+  },
+  {
+    id: 'plan_emergency',
+    name: 'Emergency Response',
+    type: 'emergency',
+    price: 999,
+    duration: '1 month',
+    features: [
+      'SOS alert system',
+      'Emergency contacts (up to 5)',
+      'Nearest caretaker dispatch',
+      'Ambulance coordination',
+      'Fall detection alerts',
+      '24/7 helpline'
+    ],
+    isActive: true,
+    updatedAt: '2024-01-01T00:00:00Z'
+  }
+]
+
+// ─── Interfaces ─────────────────────────────────────────────────────────────
 
 export interface User {
   id: string
@@ -26,10 +97,12 @@ export interface User {
 }
 
 export interface Caretaker extends User {
+  gender: 'female' | 'male'          // lady / gentleman category
   skills: string[]
   experience: number
   dailyRate: number
   hourlyRate: number
+  weeklyRate: number                  // new: weekly rate
   monthlyRate: number
   isKYCVerified: boolean
   kycStatus: 'pending' | 'approved' | 'rejected'
@@ -39,6 +112,8 @@ export interface Caretaker extends User {
   languages: string[]
   bio: string
   certifications: string[]
+  totalEarnings: number               // cumulative caretaker earnings (after commission)
+  totalBookings: number
 }
 
 export interface Doctor extends User {
@@ -78,13 +153,21 @@ export interface Booking {
   patientId: string
   caretakerId: string
   familyMemberId: string
-  type: 'hourly' | 'daily' | 'monthly'
+  // Booking categories:
+  // short_term_daily = daily (1 day or multiple days as daily rate)
+  // long_term_weekly  = 1 week package
+  // long_term_monthly = 1 month package
+  // hourly = per hour
+  bookingCategory: 'short_term_daily' | 'long_term_weekly' | 'long_term_monthly' | 'hourly'
+  type: 'hourly' | 'daily' | 'weekly' | 'monthly'   // keeps backward compat
   status: 'pending' | 'accepted' | 'ongoing' | 'completed' | 'cancelled'
   startDate: string
   endDate: string
   startTime?: string
   endTime?: string
-  totalAmount: number
+  totalAmount: number         // gross amount billed to family
+  commissionAmount: number    // platform 10% cut
+  caretakerEarnings: number   // net to caretaker (90%)
   isPaid: boolean
   notes: string
   createdAt: string
@@ -150,7 +233,9 @@ export interface Payment {
   id: string
   bookingId?: string
   userId: string
-  amount: number
+  amount: number                      // total charged
+  commissionAmount: number            // platform 10% cut
+  caretakerEarnings: number           // net to caretaker 90%
   currency: string
   method: 'upi' | 'card' | 'wallet' | 'netbanking'
   status: 'pending' | 'completed' | 'failed' | 'refunded'
@@ -183,7 +268,14 @@ export interface Notification {
   createdAt: string
 }
 
-// ─── Seed Data ──────────────────────────────────────────────────────────────
+// ─── Utility ─────────────────────────────────────────────────────────────────
+export function calcCommission(amount: number) {
+  const commissionAmount = Math.round(amount * COMMISSION_RATE)
+  const caretakerEarnings = amount - commissionAmount
+  return { commissionAmount, caretakerEarnings }
+}
+
+// ─── Seed Data ───────────────────────────────────────────────────────────────
 
 export const users: User[] = [
   {
@@ -271,6 +363,7 @@ export const caretakers: Caretaker[] = [
     name: 'Sunita Devi',
     phone: '9876543213',
     role: 'caretaker',
+    gender: 'female',
     isVerified: true,
     isActive: true,
     city: 'Mumbai',
@@ -280,8 +373,9 @@ export const caretakers: Caretaker[] = [
     createdAt: '2024-01-20T00:00:00Z',
     skills: ['elder_care', 'post_surgery', 'medication_management'],
     experience: 5,
-    dailyRate: 1200,
     hourlyRate: 200,
+    dailyRate: 1200,
+    weeklyRate: 7000,
     monthlyRate: 25000,
     isKYCVerified: true,
     kycStatus: 'approved',
@@ -290,7 +384,9 @@ export const caretakers: Caretaker[] = [
     totalReviews: 34,
     languages: ['Hindi', 'Marathi', 'English'],
     bio: 'Experienced caretaker with 5+ years in elderly care and post-surgery recovery.',
-    certifications: ['First Aid', 'Elder Care Certificate', 'CPR Certified']
+    certifications: ['First Aid', 'Elder Care Certificate', 'CPR Certified'],
+    totalEarnings: 135000,
+    totalBookings: 42
   },
   {
     id: 'ct002',
@@ -299,6 +395,7 @@ export const caretakers: Caretaker[] = [
     name: 'Meena Kumari',
     phone: '9876543215',
     role: 'caretaker',
+    gender: 'female',
     isVerified: true,
     isActive: true,
     city: 'Mumbai',
@@ -308,8 +405,9 @@ export const caretakers: Caretaker[] = [
     createdAt: '2024-02-01T00:00:00Z',
     skills: ['dementia_care', 'elder_care', 'physiotherapy_assist'],
     experience: 8,
-    dailyRate: 1500,
     hourlyRate: 250,
+    dailyRate: 1500,
+    weeklyRate: 9000,
     monthlyRate: 30000,
     isKYCVerified: true,
     kycStatus: 'approved',
@@ -318,7 +416,9 @@ export const caretakers: Caretaker[] = [
     totalReviews: 56,
     languages: ['Hindi', 'Marathi', 'Tamil'],
     bio: 'Specialized in dementia care with 8 years experience. Certified caregiver.',
-    certifications: ['Dementia Care Specialist', 'First Aid', 'CPR', 'Palliative Care']
+    certifications: ['Dementia Care Specialist', 'First Aid', 'CPR', 'Palliative Care'],
+    totalEarnings: 210000,
+    totalBookings: 68
   },
   {
     id: 'ct003',
@@ -327,6 +427,7 @@ export const caretakers: Caretaker[] = [
     name: 'Rajan Singh',
     phone: '9876543216',
     role: 'caretaker',
+    gender: 'male',
     isVerified: true,
     isActive: true,
     city: 'Thane',
@@ -336,8 +437,9 @@ export const caretakers: Caretaker[] = [
     createdAt: '2024-02-10T00:00:00Z',
     skills: ['bedridden_care', 'wound_care', 'elder_care'],
     experience: 3,
-    dailyRate: 1000,
     hourlyRate: 180,
+    dailyRate: 1000,
+    weeklyRate: 6000,
     monthlyRate: 20000,
     isKYCVerified: false,
     kycStatus: 'pending',
@@ -346,7 +448,9 @@ export const caretakers: Caretaker[] = [
     totalReviews: 12,
     languages: ['Hindi', 'Punjabi'],
     bio: 'Dedicated caretaker specializing in bedridden patients and wound care management.',
-    certifications: ['First Aid', 'Wound Care Certificate']
+    certifications: ['First Aid', 'Wound Care Certificate'],
+    totalEarnings: 54000,
+    totalBookings: 18
   },
   {
     id: 'ct004',
@@ -355,6 +459,7 @@ export const caretakers: Caretaker[] = [
     name: 'Lakshmi Bai',
     phone: '9876543217',
     role: 'caretaker',
+    gender: 'female',
     isVerified: true,
     isActive: true,
     city: 'Navi Mumbai',
@@ -364,8 +469,9 @@ export const caretakers: Caretaker[] = [
     createdAt: '2024-03-01T00:00:00Z',
     skills: ['elder_care', 'diabetes_care', 'medication_management', 'post_surgery'],
     experience: 10,
-    dailyRate: 1800,
     hourlyRate: 300,
+    dailyRate: 1800,
+    weeklyRate: 11000,
     monthlyRate: 35000,
     isKYCVerified: true,
     kycStatus: 'approved',
@@ -374,7 +480,41 @@ export const caretakers: Caretaker[] = [
     totalReviews: 78,
     languages: ['Hindi', 'Telugu', 'Marathi', 'English'],
     bio: 'Senior caregiver with 10 years of experience. Expert in diabetes management and post-surgery care.',
-    certifications: ['Advanced Caregiver', 'Diabetes Management', 'First Aid', 'CPR', 'Palliative Care']
+    certifications: ['Advanced Caregiver', 'Diabetes Management', 'First Aid', 'CPR', 'Palliative Care'],
+    totalEarnings: 378000,
+    totalBookings: 95
+  },
+  {
+    id: 'ct005',
+    email: 'care5@careconnect.in',
+    password: 'hashed_care123',
+    name: 'Arun Sharma',
+    phone: '9876543220',
+    role: 'caretaker',
+    gender: 'male',
+    isVerified: true,
+    isActive: true,
+    city: 'Mumbai',
+    area: 'Borivali West',
+    lat: 19.2307,
+    lng: 72.8567,
+    createdAt: '2024-03-15T00:00:00Z',
+    skills: ['elder_care', 'physiotherapy_assist', 'mobility_support'],
+    experience: 4,
+    hourlyRate: 190,
+    dailyRate: 1100,
+    weeklyRate: 6500,
+    monthlyRate: 22000,
+    isKYCVerified: true,
+    kycStatus: 'approved',
+    isAvailable: true,
+    rating: 4.6,
+    totalReviews: 22,
+    languages: ['Hindi', 'Gujarati', 'English'],
+    bio: 'Male caretaker specializing in physiotherapy assistance and mobility support for elderly men.',
+    certifications: ['Physiotherapy Assistant', 'First Aid', 'CPR'],
+    totalEarnings: 72000,
+    totalBookings: 28
   }
 ]
 
@@ -495,17 +635,28 @@ export const patients: Patient[] = [
   }
 ]
 
+// Seed bookings with commission fields
+const b1gross = 25000
+const b1comm = calcCommission(b1gross)
+const b2gross = 1500
+const b2comm = calcCommission(b2gross)
+const b3gross = 1200
+const b3comm = calcCommission(b3gross)
+
 export const bookings: Booking[] = [
   {
     id: 'b001',
     patientId: 'p001',
     caretakerId: 'u004',
     familyMemberId: 'u002',
+    bookingCategory: 'long_term_monthly',
     type: 'monthly',
     status: 'ongoing',
     startDate: '2024-04-01',
     endDate: '2024-04-30',
-    totalAmount: 25000,
+    totalAmount: b1gross,
+    commissionAmount: b1comm.commissionAmount,
+    caretakerEarnings: b1comm.caretakerEarnings,
     isPaid: true,
     notes: 'Patient needs morning and evening medication assistance',
     createdAt: '2024-03-28T10:00:00Z',
@@ -518,13 +669,16 @@ export const bookings: Booking[] = [
     patientId: 'p002',
     caretakerId: 'ct002',
     familyMemberId: 'u002',
+    bookingCategory: 'short_term_daily',
     type: 'daily',
     status: 'pending',
     startDate: '2024-04-26',
     endDate: '2024-04-26',
     startTime: '08:00',
     endTime: '20:00',
-    totalAmount: 1500,
+    totalAmount: b2gross,
+    commissionAmount: b2comm.commissionAmount,
+    caretakerEarnings: b2comm.caretakerEarnings,
     isPaid: false,
     notes: 'Help with bathing and physiotherapy exercises',
     createdAt: '2024-04-25T18:00:00Z',
@@ -536,23 +690,45 @@ export const bookings: Booking[] = [
     patientId: 'p001',
     caretakerId: 'ct004',
     familyMemberId: 'u002',
+    bookingCategory: 'hourly',
     type: 'hourly',
     status: 'completed',
     startDate: '2024-04-20',
     endDate: '2024-04-20',
     startTime: '10:00',
     endTime: '14:00',
-    totalAmount: 1200,
+    totalAmount: b3gross,
+    commissionAmount: b3comm.commissionAmount,
+    caretakerEarnings: b3comm.caretakerEarnings,
     isPaid: true,
     notes: 'Post-surgery follow-up care',
     createdAt: '2024-04-19T12:00:00Z',
     updatedAt: '2024-04-20T14:30:00Z',
     address: '45, Santacruz West, Mumbai',
     paymentId: 'pay_002'
+  },
+  {
+    id: 'b004',
+    patientId: 'p001',
+    caretakerId: 'ct003',
+    familyMemberId: 'u002',
+    bookingCategory: 'long_term_weekly',
+    type: 'weekly',
+    status: 'accepted',
+    startDate: '2024-04-29',
+    endDate: '2024-05-05',
+    totalAmount: 6000,
+    commissionAmount: calcCommission(6000).commissionAmount,
+    caretakerEarnings: calcCommission(6000).caretakerEarnings,
+    isPaid: false,
+    notes: 'Weekly wound care and bedridden support',
+    createdAt: '2024-04-27T10:00:00Z',
+    updatedAt: '2024-04-27T12:00:00Z',
+    address: '45, Santacruz West, Mumbai'
   }
 ]
 
-export const healthLogs: HealthLog[] = [
+export const healthLogs = [
   { id: 'h001', patientId: 'p001', caretakerId: 'u004', bp: '130/80', sugar: 145, pulse: 78, temperature: 98.6, weight: 72, oxygenSaturation: 97, notes: 'Patient in good condition. Had breakfast on time.', date: '2024-04-26', createdAt: '2024-04-26T08:30:00Z' },
   { id: 'h002', patientId: 'p001', caretakerId: 'u004', bp: '135/85', sugar: 160, pulse: 82, temperature: 99.1, weight: 72, oxygenSaturation: 96, notes: 'Slight elevation in sugar. Reminded about diet.', date: '2024-04-25', createdAt: '2024-04-25T08:30:00Z' },
   { id: 'h003', patientId: 'p001', caretakerId: 'u004', bp: '128/78', sugar: 138, pulse: 76, temperature: 98.4, weight: 71.5, oxygenSaturation: 98, notes: 'Good day. Morning walk done.', date: '2024-04-24', createdAt: '2024-04-24T08:30:00Z' },
@@ -563,32 +739,23 @@ export const healthLogs: HealthLog[] = [
   { id: 'h008', patientId: 'p002', caretakerId: 'ct002', bp: '120/70', sugar: 105, pulse: 72, temperature: 98.0, oxygenSaturation: 99, notes: 'Good health status today.', date: '2024-04-26', createdAt: '2024-04-26T09:00:00Z' }
 ]
 
-export const emergencyLogs: EmergencyLog[] = [
+export const emergencyLogs = [
   {
-    id: 'e001',
-    patientId: 'p001',
-    triggeredBy: 'u002',
-    type: 'sos',
-    status: 'resolved',
-    notifiedContacts: ['u002', 'u003', 'u004'],
+    id: 'e001', patientId: 'p001', triggeredBy: 'u002', type: 'sos',
+    status: 'resolved', notifiedContacts: ['u002', 'u003', 'u004'],
     location: { lat: 19.0896, lng: 72.8495 },
     notes: 'Patient experienced chest pain. Ambulance called.',
-    createdAt: '2024-04-15T14:30:00Z',
-    resolvedAt: '2024-04-15T15:45:00Z'
+    createdAt: '2024-04-15T14:30:00Z', resolvedAt: '2024-04-15T15:45:00Z'
   },
   {
-    id: 'e002',
-    patientId: 'p002',
-    triggeredBy: 'ct002',
-    type: 'abnormal_vitals',
-    status: 'acknowledged',
-    notifiedContacts: ['u002', 'doc002'],
+    id: 'e002', patientId: 'p002', triggeredBy: 'ct002', type: 'abnormal_vitals',
+    status: 'acknowledged', notifiedContacts: ['u002', 'doc002'],
     notes: 'BP extremely high - 180/110. Doctor consulted.',
     createdAt: '2024-04-20T11:00:00Z'
   }
 ]
 
-export const medicines: Medicine[] = [
+export const medicines = [
   { id: 'm001', patientId: 'p001', name: 'Metformin 500mg', dosage: '1 tablet', frequency: 'twice_daily', times: ['08:00', '20:00'], startDate: '2024-01-01', endDate: '2024-12-31', prescribedBy: 'u003', isActive: true, createdAt: '2024-01-01T00:00:00Z' },
   { id: 'm002', patientId: 'p001', name: 'Amlodipine 5mg', dosage: '1 tablet', frequency: 'once_daily', times: ['09:00'], startDate: '2024-01-01', endDate: '2024-12-31', prescribedBy: 'u003', isActive: true, createdAt: '2024-01-01T00:00:00Z' },
   { id: 'm003', patientId: 'p001', name: 'Aspirin 75mg', dosage: '1 tablet', frequency: 'once_daily', times: ['07:00'], startDate: '2024-01-01', endDate: '2024-12-31', prescribedBy: 'u003', isActive: true, createdAt: '2024-01-01T00:00:00Z' },
@@ -596,20 +763,39 @@ export const medicines: Medicine[] = [
 ]
 
 export const payments: Payment[] = [
-  { id: 'pay_001', bookingId: 'b001', userId: 'u002', amount: 25000, currency: 'INR', method: 'upi', status: 'completed', razorpayOrderId: 'order_abc123', razorpayPaymentId: 'pay_xyz789', description: 'Monthly caretaker booking - April 2024', createdAt: '2024-03-28T10:30:00Z' },
-  { id: 'pay_002', bookingId: 'b003', userId: 'u002', amount: 1200, currency: 'INR', method: 'card', status: 'completed', description: 'Hourly caretaker booking - April 20', createdAt: '2024-04-20T09:30:00Z' },
-  { id: 'pay_003', userId: 'u002', amount: 4999, currency: 'INR', method: 'upi', status: 'completed', plan: 'premium', description: 'Premium Plan Subscription - 3 months', createdAt: '2024-04-01T00:00:00Z' }
+  {
+    id: 'pay_001', bookingId: 'b001', userId: 'u002',
+    amount: 25000, commissionAmount: 2500, caretakerEarnings: 22500,
+    currency: 'INR', method: 'upi', status: 'completed',
+    razorpayOrderId: 'order_abc123', razorpayPaymentId: 'pay_xyz789',
+    description: 'Monthly caretaker booking - April 2024',
+    createdAt: '2024-03-28T10:30:00Z'
+  },
+  {
+    id: 'pay_002', bookingId: 'b003', userId: 'u002',
+    amount: 1200, commissionAmount: 120, caretakerEarnings: 1080,
+    currency: 'INR', method: 'card', status: 'completed',
+    description: 'Hourly caretaker booking - April 20',
+    createdAt: '2024-04-20T09:30:00Z'
+  },
+  {
+    id: 'pay_003', userId: 'u002',
+    amount: 4999, commissionAmount: 0, caretakerEarnings: 0,
+    currency: 'INR', method: 'upi', status: 'completed',
+    plan: 'premium', description: 'Premium Plan Subscription - 3 months',
+    createdAt: '2024-04-01T00:00:00Z'
+  }
 ]
 
-export const reviews: Review[] = [
+export const reviews = [
   { id: 'r001', reviewerId: 'u002', reviewerName: 'Priya Mehta', targetId: 'u004', targetType: 'caretaker', rating: 5, comment: 'Sunita is absolutely wonderful! Very professional and caring. My father adores her.', isModerated: true, createdAt: '2024-04-15T00:00:00Z' },
   { id: 'r002', reviewerId: 'u002', reviewerName: 'Priya Mehta', targetId: 'u003', targetType: 'doctor', rating: 5, comment: 'Dr. Patel is extremely knowledgeable and always available. Highly recommended for elderly care.', isModerated: true, createdAt: '2024-04-10T00:00:00Z' },
   { id: 'r003', reviewerId: 'u005', reviewerName: 'Ramesh Kumar', targetId: 'ct002', targetType: 'caretaker', rating: 5, comment: 'Meena is very patient and kind. She understands my needs perfectly.', isModerated: true, createdAt: '2024-04-12T00:00:00Z' }
 ]
 
-export const notifications: Notification[] = [
+export const notifications = [
   { id: 'n001', userId: 'u002', title: 'Booking Confirmed', message: 'Sunita Devi has accepted your booking for April 2024', type: 'booking', isRead: false, createdAt: '2024-04-01T08:00:00Z' },
-  { id: 'n002', userId: 'u002', title: 'Health Alert', message: 'Ramesh Kumar\'s BP reading is slightly high today: 142/90', type: 'health', isRead: false, createdAt: '2024-04-23T08:45:00Z' },
+  { id: 'n002', userId: 'u002', title: 'Health Alert', message: "Ramesh Kumar's BP reading is slightly high today: 142/90", type: 'health', isRead: false, createdAt: '2024-04-23T08:45:00Z' },
   { id: 'n003', userId: 'u002', title: 'Payment Successful', message: 'Payment of ₹25,000 for April booking confirmed', type: 'payment', isRead: false, createdAt: '2024-03-28T10:30:00Z' },
   { id: 'n004', userId: 'u003', title: 'New Patient Assigned', message: 'Ramesh Kumar has been assigned to your care', type: 'system', isRead: true, createdAt: '2024-01-25T00:00:00Z' },
   { id: 'n005', userId: 'u004', title: 'Medicine Reminder', message: 'Ramesh Kumar - Metformin 500mg due at 08:00 AM', type: 'medicine', isRead: true, createdAt: '2024-04-26T07:45:00Z' }
